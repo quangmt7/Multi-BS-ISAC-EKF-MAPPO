@@ -109,7 +109,7 @@ class TrackingBenchmarkRunner:
     def _heuristic_allocation(self):
         env = self.env
         if not env.bwp_mode:
-            entities = np.r_[np.arange(env.num_targets), env.num_targets + env.ue_indices[:, 0]]
+            entities = env.slice_layout.destination_slices[1:]
             actions = np.zeros((env.num_bs, env.total_prb), dtype=np.int64)
             for b in range(env.num_bs):
                 offset = 0

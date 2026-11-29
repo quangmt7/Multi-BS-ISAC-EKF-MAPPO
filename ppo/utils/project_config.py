@@ -8,6 +8,7 @@ from typing import Any, Mapping
 
 import numpy as np
 import yaml
+from ppo.utils.slice_layout import SliceLayout
 
 
 def episode_scenario_seed(config, seed, episode):
@@ -210,6 +211,8 @@ class ProjectConfig:
             value = system.get(name)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ValueError(f"system_parameters.{name} must be a positive integer")
+
+        SliceLayout(system)
 
         bwp = system.get("bwp")
         if not isinstance(bwp, list) or not bwp or any(

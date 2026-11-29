@@ -22,7 +22,7 @@ class HierISACEnv(BaseISACEnv):
     def begin_frame(self, ratios, num_subframes=None):
         """Apportion each BWP by largest remainder; hold integer caps for the frame.
 
-        ratios: [B,W,M+S], targets before slices. Frame length defaults to
+        ratios: [B,W,total_slices], sensing before communication. Frame length defaults to
         simulation.num_subframes_per_frame; no episode or dynamics reset.
         """
         if not self._has_reset:
@@ -43,7 +43,7 @@ class HierISACEnv(BaseISACEnv):
         self._frame_u_pos = np.zeros(self.num_targets)
         self._frame_u_vel = np.zeros(self.num_targets)
         self._frame_prob_suc = np.zeros(self.num_targets)
-        self._frame_service = np.zeros(self.num_slices)
+        self._frame_service = np.zeros(self.num_comm_slices)
         self.last_frame_summary = None
         return quota.copy()
 
@@ -51,7 +51,7 @@ class HierISACEnv(BaseISACEnv):
         """Return integer quotas and normalized ratios without starting a frame."""
         ratios = np.asarray(ratios, dtype=float)
         if ratios.shape != self.BWP_slice.shape or not np.isfinite(ratios).all() or np.any(ratios < 0):
-            raise ValueError("SAC ratios must be finite non-negative [B,W,M+S]")
+            raise ValueError("SAC ratios must be finite non-negative [B,W,total_slices]")
         if not self.bwp_mode and np.any(np.count_nonzero(ratios, axis=1) > 1):
             raise ValueError("single-BWP SAC ratios must select at most one BWP per service")
         # Scale first to avoid overflow when summing large valid ratios.
@@ -84,7 +84,7 @@ class HierISACEnv(BaseISACEnv):
         counts = self.ue_mask.sum(axis=1)
         self._frame_service += np.divide(
             self.qos_served_ues.sum(axis=1), counts,
-            out=np.zeros(self.num_slices, dtype=float), where=counts > 0)
+            out=np.zeros(self.num_comm_slices, dtype=float), where=counts > 0)
         info = result[-1]
         info["frame_complete"] = False
         if self._frame_steps == self._frame_length or result[3] or result[4]:

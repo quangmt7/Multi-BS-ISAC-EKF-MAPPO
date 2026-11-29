@@ -1,5 +1,6 @@
-"""Sequential PRB allocation with shared target/slice constraints."""
+"""Sequential PRB allocation with shared slice constraints."""
 
+from ppo.utils.slice_layout import SliceLayout
 import numpy as np
 import torch
 from torch import nn
@@ -11,11 +12,9 @@ class PRBAllocation(nn.Module):
         super().__init__()
         cfg = config["system_parameters"]
         self.n_prb = tuple(cfg["nPrb"])
-        self.num_entities = cfg["num_target"] + cfg["num_embb"] + cfg["num_urllc"]
-        entities = [self.num_entities] + list(range(cfg["num_target"]))
-        for s in range(cfg["num_embb"] + cfg["num_urllc"]):
-            count = cfg["num_ue_1embb"] if s < cfg["num_embb"] else cfg["num_ue_1urllc"]
-            entities.extend([cfg["num_target"] + s] * count)
+        layout = SliceLayout(cfg)
+        self.num_entities = layout.num_slices
+        entities = layout.destination_slices
         self.register_buffer(
             "entity_of_destination", torch.tensor(entities, dtype=torch.long)
         )
@@ -54,7 +53,7 @@ class PRBAllocation(nn.Module):
         else:
             caps = torch.as_tensor(budget, device=logits.device)
             if caps.shape != (batch, len(self.n_prb), self.num_entities):
-                raise ValueError("Budget must be [batch,BWP,target+slice]")
+                raise ValueError("Budget must be [batch,BWP,total_slices]")
             if (
                 not torch.isfinite(caps).all()
                 or torch.any(caps < 0)

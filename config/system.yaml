@@ -4,10 +4,11 @@ system_parameters:
   # 1. Quy mô hệ thống (Network Entities & Sets)
   # ----------------------------------------------------------------------------
   num_bs: 5                            # B = 5 trạm BS
-  num_embb: 2                          # số slice embb
-  num_urllc: 2                         # số slice urllc
-  num_ue_1embb: 3                      # số UE/1 slice embb
-  num_ue_1urllc: 3                     # số UE/1 slice urllc                     
+  num_embb: 1                          # số slice embb
+  num_urllc: 1                         # số slice urllc
+  num_ue_1embb: 6                      # số UE/1 slice embb
+  num_ue_1urllc: 6                     # số UE/1 slice urllc
+  num_sensing_slices: 1                # All sensing targets share one resource slice
   num_target: 5                        # số mục tiêu di động cần theo dõi (Targets)
 
   # ----------------------------------------------------------------------------

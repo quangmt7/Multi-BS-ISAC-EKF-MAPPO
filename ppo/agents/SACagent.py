@@ -1,5 +1,6 @@
 """SAC in raw tanh action coordinates; Env ratios are a deterministic decoder."""
 
+from ppo.utils.slice_layout import SliceLayout
 import math
 import numpy as np
 import torch
@@ -61,7 +62,7 @@ class SACAgent:
         self.action_shape = (
             system["num_bs"],
             len(system["nPrb"]),
-            system["num_target"] + system["num_embb"] + system["num_urllc"],
+            SliceLayout(system).num_slices,
         )
         self.action_dim = int(np.prod(self.action_shape))
         hidden = hier_hidden_dims(cfg)

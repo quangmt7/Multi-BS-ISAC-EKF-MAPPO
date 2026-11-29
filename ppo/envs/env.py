@@ -10,6 +10,7 @@ from sensing.detection import Detection
 from sensing.bs_measurement import BSMeasurement
 from sensing.ekf import EKF
 from ppo.utils.project_config import ProjectConfig
+from ppo.utils.slice_layout import SliceLayout
 
 
 class BaseISACEnv(ABC):
@@ -19,7 +20,7 @@ class BaseISACEnv(ABC):
     [B,sum(nPrb)] in BWP order. 0=idle, 1..M=target, M+1..M+K=global UE.
     Scenario.ues defines the global UE order; padded UEs have no destination.
     pEach is configured in mW; internal power/energy use W/J.
-    BWP_slice, budgets and SAC ratio columns store targets before slices.
+    BWP_slice, budgets and SAC ratio columns store sensing slices before communication slices.
     cost_max, when supplied, contains GLOBAL per-step bounds in the order
     energy, switching, guardband.
     """
@@ -35,7 +36,10 @@ class BaseISACEnv(ABC):
         self.num_bs = sys_config["num_bs"]
         self.num_embb = sys_config["num_embb"]
         self.num_urllc = sys_config["num_urllc"]
-        self.num_slices = self.num_embb + self.num_urllc
+        self.slice_layout = SliceLayout(sys_config)
+        self.num_comm_slices = self.slice_layout.num_communication
+        self.num_sensing_slices = self.slice_layout.num_sensing
+        self.num_slices = self.slice_layout.num_slices
         self.num_ue_1embb = sys_config["num_ue_1embb"]
         self.num_ue_1urllc = sys_config["num_ue_1urllc"]
         self.num_targets = sys_config["num_target"]
@@ -102,7 +106,7 @@ class BaseISACEnv(ABC):
         self.URLLC_Latency = np.zeros_like(self.numBit)
         self.eMBB_Thr = np.zeros((self.num_embb, self.num_ue_1embb), dtype=float)
         self.BWP_slice = np.zeros((self.num_bs, len(self.bwp),
-                                   self.num_targets + self.num_slices), dtype=np.int8)
+                                   self.num_slices), dtype=np.int8)
         self.last_BWP_slice = np.zeros_like(self.BWP_slice)
         # Loose upper bounds, all at the same (global, per-step) aggregation level.
         frequency_order = np.argsort(sys_config["fStart"], kind="stable")
@@ -111,7 +115,7 @@ class BaseISACEnv(ABC):
                              for w, v in self.adjacent_bwp_pairs)
         self.cost_max_local = np.array([
             self.p_max * self.dt / self.pa_efficiency,
-            len(self.bwp) * (self.num_slices * self.cost_switch_c + self.num_targets * self.cost_switch_s),
+            len(self.bwp) * (self.num_comm_slices * self.cost_switch_c + self.num_sensing_slices * self.cost_switch_s),
             guard_pair_sum], dtype=float)
         self.cost_max = (self.cost_max_local * self.num_bs if cost_max is None
                          else np.asarray(cost_max, dtype=float).copy())
@@ -160,7 +164,7 @@ class BaseISACEnv(ABC):
         self.last_h_comm = np.zeros((self.num_bs, self.num_ue), dtype=float)
         self.last_h_sens = np.zeros((self.num_bs, self.num_targets), dtype=float)
         self.cost_by_bs = np.zeros((self.num_bs, self.cost_max.size), dtype=float)
-        self.X_c = np.zeros((self.num_bs, len(self.bwp), self.num_slices, self.ue_mask.shape[1], self.max_prb))
+        self.X_c = np.zeros((self.num_bs, len(self.bwp), self.num_comm_slices, self.ue_mask.shape[1], self.max_prb))
         self.X_s = np.zeros((self.num_bs, len(self.bwp), self.num_targets, self.max_prb))
         self.served_ues = np.zeros(self.ue_mask.shape, dtype=bool)
         self.qos_served_ues = np.zeros(self.ue_mask.shape, dtype=bool)
@@ -188,7 +192,7 @@ class BaseISACEnv(ABC):
         return np.asarray(true_states) + errors
 
     def set_budget(self, budget):
-        """Set integer per-step PRB caps [B,W,M+S]; None removes caps.
+        """Set integer per-step PRB caps [B,W,total_slices]; None removes caps.
 
         Target columns precede communication slice columns. The upper-level trainer owns
         frame duration, fractional-to-integer conversion and when caps change.
@@ -201,9 +205,9 @@ class BaseISACEnv(ABC):
         if (budget.shape != self.BWP_slice.shape or
                 not np.issubdtype(budget.dtype, np.integer) or np.any(budget < 0)
                 or np.any(budget.sum(axis=2) > np.asarray(self.nPrb)[None, :])):
-            raise ValueError("budget must be integer [B,W,M+S], with each BWP total <= nPrb")
+            raise ValueError("budget must be integer [B,W,total_slices], with each BWP total <= nPrb")
         if not self.bwp_mode and np.any(np.count_nonzero(budget, axis=1) > 1):
-            raise ValueError("single-BWP permits at most one BWP per BS and slice/target")
+            raise ValueError("single-BWP permits at most one BWP per BS and slice")
         self.budget = budget.copy()
 
     def action_mapping(self, actions_prb):
@@ -227,16 +231,16 @@ class BaseISACEnv(ABC):
             raise ValueError(f"PRB action must have shape {expected} and destinations 0..{self.num_targets + self.num_ue}")
         if np.any(actions[:, ~self.prb_mask] != 0):
             raise ValueError("padded PRBs must be idle")
-        x_c = np.zeros((self.num_bs, len(self.bwp), self.num_slices,
+        x_c = np.zeros((self.num_bs, len(self.bwp), self.num_comm_slices,
                         self.ue_mask.shape[1], self.max_prb), dtype=np.float32)
         x_s = np.zeros((self.num_bs, len(self.bwp), self.num_targets, self.max_prb), dtype=np.float32)
         for m in range(self.num_targets):
             x_s[:, :, m, :] = actions == m + 1
         for k, (s, u) in enumerate(self.ue_indices):
             x_c[:, :, s, u, :] = actions == self.num_targets + k + 1
-        counts = np.concatenate((x_s.sum(axis=3), x_c.sum(axis=(3, 4))), axis=2)
+        counts = self.slice_layout.prb_counts(x_s, x_c)
         if not self.bwp_mode and np.any(np.count_nonzero(counts, axis=1) > 1):
-            raise ValueError("single-BWP permits at most one BWP per BS and slice/target")
+            raise ValueError("single-BWP permits at most one BWP per BS and slice")
         if self.budget is not None and np.any(counts > self.budget):
             raise ValueError("allocation exceeds the current integer PRB budget")
         used = (actions > 0).sum(axis=2)
@@ -284,7 +288,7 @@ class BaseISACEnv(ABC):
         x_c, x_s = self.action_mapping(actions_prb)  # Validate before advancing time.
         self.current_step += 1
         self.last_BWP_slice = self.BWP_slice.copy()
-        self.BWP_slice = np.concatenate((x_s.any(axis=3), x_c.any(axis=(3, 4))), axis=2).astype(np.int8)
+        self.BWP_slice = (self.slice_layout.prb_counts(x_s, x_c) > 0).astype(np.int8)
         self.scenario.step_targets()
         self.target_states = self.scenario.get_target_states()
         for m in range(self.num_targets):
@@ -467,10 +471,10 @@ class BaseISACEnv(ABC):
         return power * self.dt / self.pa_efficiency
 
     def _switching_by_bs(self):
-        # BWP_slice stores sensing targets before communication slices.
+        # BWP_slice stores sensing slices before communication slices.
         delta = np.abs(self.BWP_slice.astype(float) - self.last_BWP_slice)
-        return (self.cost_switch_s * delta[:, :, :self.num_targets].sum(axis=(1, 2))
-                + self.cost_switch_c * delta[:, :, self.num_targets:].sum(axis=(1, 2)))
+        return (self.cost_switch_s * delta[:, :, :self.num_sensing_slices].sum(axis=(1, 2))
+                + self.cost_switch_c * delta[:, :, self.num_sensing_slices:].sum(axis=(1, 2)))
 
     def _guardband_by_bs(self):
         guard = np.zeros(self.num_bs)
