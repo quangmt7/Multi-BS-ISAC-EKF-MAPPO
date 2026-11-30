@@ -84,7 +84,7 @@ class HierISACEnv(BaseISACEnv):
         aoi, up, uv = self._frame_aoi / n, self._frame_u_pos / n, self._frame_u_vel / n
         delta = self._frame_service / n
         normalized_cost = np.divide(cost, self.cost_max, out=np.zeros_like(self.cost_max), where=self.cost_max > 0)
-        reward, terms = self._reward_components(aoi, up, uv, normalized_cost, delta, frame=True)
+        reward, terms = self._reward_components(aoi, up, uv, normalized_cost, delta, self.prob_suc, frame=True)
         summary = dict(subframes=n, duration_seconds=n*self.slot_duration,
             cost_mean=cost.copy(), normalized_cost=normalized_cost.copy(),
             delta_E=delta[:self.num_embb].copy(), delta_U=delta[self.num_embb:].copy(),
