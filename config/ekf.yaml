@@ -37,8 +37,8 @@ ekf_parameters:
 
     # Khẩu độ số antenna tham chiếu và thực tế
     aperture:
-      d_ap_theta_ratio: 1.0                # Khẩu độ tham chiếu góc phương vị D_{ap,theta,0}
-      d_ap_phi_ratio: 1.0                  # Khẩu độ tham chiếu góc cao D_{ap,phi,0}
+      d_ap_theta_ratio: [0.8, 1.0, 1.2]                # Khẩu độ tham chiếu góc phương vị D_{ap,theta,0}
+      d_ap_phi_ratio: [0.8, 1.0, 1.2]                  # Khẩu độ tham chiếu góc cao D_{ap,phi,0}
 
     # Giới hạn an toàn số học (Numerical stability limits)
     min_range_variance: 1.0e-4         # Phương sai khoảng cách tối thiểu (tránh suy biến)
@@ -55,8 +55,8 @@ ekf_parameters:
   # 6. Ngưỡng bất định ước lượng trạng thái (Uncertainty Limits)
 
   uncertainty_limits:
-    u_pos_max: 50.0                    # U_m^{pos,max} = 10.0 m^2 (Ngưỡng bất định vị trí tối đa)
-    u_vel_max: 50.0                    # U_m^{vel,max} = 10.0 m^2/s^2 (Ngưỡng bất định vận tốc tối đa)
+    u_pos_max: 50.0                    # U_m^{pos,max} = 50.0 m^2 (Ngưỡng bất định vị trí tối đa)
+    u_vel_max: 50.0                    # U_m^{vel,max} = 50.0 m^2/s^2 (Ngưỡng bất định vận tốc tối đa)
 
   # ----------------------------------------------------------------------------
   # 7. Hợp nhất đo đạc Multi-BS EKF (Batch Matrix Measurement Fusion)

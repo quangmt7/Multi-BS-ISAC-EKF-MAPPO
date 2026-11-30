@@ -252,7 +252,7 @@ class EKF:
             rmse : RMSE of all targets
         """
         rmse = 0
-        for i in range(len(self.num_target)):
+        for i in range(self.num_target):
             rmse_tar = 0
             for k in range(len(self.state_list[i])):
                 rmse_tar += (self.state_list[i][k] - true_pos[i][k])
