@@ -1,6 +1,5 @@
 import numpy as np
 from comUtils.common import wrap_angle
-import math
 
 class EKF:
     """
@@ -14,10 +13,13 @@ class EKF:
         initial_covariances : initial covariances for all target
     """
     def __init__(self, state_dim, measurement_dim, num_target, dt, process_noise, 
-                 initial_covariances):
+                 initial_covariances, target_shape=None):
         self.state_dim = state_dim
         self.measurement_dim = measurement_dim
         self.num_target = num_target
+        self.target_shape = (num_target,) if target_shape is None else tuple(target_shape)
+        if int(np.prod(self.target_shape)) != num_target:
+            raise ValueError("target_shape must describe every target exactly once")
         self.dt = dt
         self.Q = np.array(process_noise, dtype=float, copy=True)
         if (self.Q.shape != (state_dim, state_dim) or not np.isfinite(self.Q).all()
@@ -55,10 +57,10 @@ class EKF:
         Return:
             (None).
         """
-        self.state_list = [
-            np.asarray(state, dtype=float).copy()
-            for state in states_list
-        ]
+        states = np.asarray(states_list, dtype=float)
+        if states.shape != (*self.target_shape, self.state_dim):
+            raise ValueError("states must match target_shape and state_dim")
+        self.state_list = list(states.reshape(self.num_target, self.state_dim).copy())
         self.covariance_list = [
             self.p_diag_init.copy()
             for _ in range(self.num_target)
@@ -213,9 +215,10 @@ class EKF:
 
         # Innovation covariance
         S = (H_batch @ covariance @ H_batch.T + R_batch)
+        S = 0.5 * (S + S.T)
 
         # Kalman gain
-        K = (covariance @ H_batch.T @ np.linalg.inv(S))
+        K = np.linalg.solve(S.T, (covariance @ H_batch.T).T).T
 
         # State update
         updated_state = (state + K @ innovation)
@@ -227,6 +230,7 @@ class EKF:
         updated_covariance = (residual_operator @ covariance @ residual_operator.T
                               + K @ R_batch @ K.T)
 
+        updated_covariance = 0.5 * (updated_covariance + updated_covariance.T)
         self.state_list[target_id] = updated_state
         self.covariance_list[target_id] = updated_covariance
         self.u_pos[target_id] = updated_covariance[0][0] + updated_covariance[1][1] + \
@@ -241,7 +245,7 @@ class EKF:
             u_pos : (float)[num_target] position uncertainties
             u_vel : (float)[num_target] velocity uncertainties
         """
-        return self.u_pos, self.u_vel
+        return self.u_pos.reshape(self.target_shape).copy(), self.u_vel.reshape(self.target_shape).copy()
 
     def cal_rmse(self, true_pos):
         """
@@ -251,14 +255,8 @@ class EKF:
         Return
             rmse : RMSE of all targets
         """
-        rmse = 0
-        for i in range(self.num_target):
-            rmse_tar = 0
-            for k in range(len(self.state_list[i])):
-                rmse_tar += (self.state_list[i][k] - true_pos[i][k])
-            rmse+=rmse_tar
-        rmse = math.sqrt(rmse / self.num_target)
-        return rmse
-            
-
-
+        truth = np.asarray(true_pos, dtype=float)
+        estimates = np.asarray(self.state_list, dtype=float)
+        if truth.shape != (*self.target_shape, 3):
+            raise ValueError("true_pos must contain [num_target,3] positions")
+        return float(np.sqrt(np.mean(np.sum((estimates[:, :3] - truth.reshape(self.num_target, 3)) ** 2, axis=1))))

@@ -9,6 +9,7 @@ from typing import Any, Mapping
 import numpy as np
 import yaml
 from ppo.utils.slice_layout import SliceLayout
+from comUtils.physical_parameters import parameter_bounds, aperture_choices
 
 
 def episode_scenario_seed(config, seed, episode):
@@ -213,6 +214,9 @@ class ProjectConfig:
                 raise ValueError(f"system_parameters.{name} must be a positive integer")
 
         SliceLayout(system)
+        channel = system.get("channel_and_interference", {})
+        parameter_bounds(channel.get("target_rcs_sqm", 1.0), "target_rcs_sqm")
+        parameter_bounds(channel.get("Km", 0.0), "Km")
 
         bwp = system.get("bwp")
         if not isinstance(bwp, list) or not bwp or any(
@@ -309,6 +313,9 @@ class ProjectConfig:
         ekf = self.data.get("ekf_parameters")
         if not isinstance(ekf, Mapping):
             raise ValueError("Missing or invalid config section: ekf_parameters")
+        aperture = ekf.get("measurement_noise", {}).get("aperture", {})
+        for name in ("d_ap_theta_ratio", "d_ap_phi_ratio"):
+            aperture_choices(aperture.get(name), name)
         state_dim = self._require_positive_int(ekf.get("state_dim"), "ekf_parameters.state_dim")
         self._require_positive_int(ekf.get("measurement_dim"), "ekf_parameters.measurement_dim")
         limits = ekf.get("uncertainty_limits")
@@ -509,7 +516,7 @@ class ProjectConfig:
             )
         num_ue = (system["num_embb"] * system["num_ue_1embb"]
                   + system["num_urllc"] * system["num_ue_1urllc"])
-        expected_choices = 1 + system["num_target"] + num_ue
+        expected_choices = 1 + SliceLayout(system).num_targets + num_ue
         configured_choices = action_space.get("num_discrete_choices", expected_choices)
         if configured_choices != expected_choices:
             raise ValueError(

@@ -1,4 +1,5 @@
 import numpy as np
+from comUtils.physical_parameters import aperture_choices
 from comUtils.common import wrap_angle 
 
 
@@ -16,7 +17,7 @@ class BSMeasurement:
             ap_theta_ratio : (float) ratio between aperture of the BS and reference on azimuth
             ap_phi_ratio : (float) ratio between aperture of the BS and reference on elevation
     """
-    def __init__(self, bs_id, ekf_config):
+    def __init__(self, bs_id, ekf_config, seed=42):
 
         self.bs_id = bs_id
         self.state_dim = ekf_config["state_dim"]
@@ -29,8 +30,10 @@ class BSMeasurement:
         self.sigma_theta_0 = ekf_config["measurement_noise"]["sigma_azimuth_0_rad"]
         self.sigma_phi_0 = ekf_config["measurement_noise"]["sigma_elevation_0_rad"]
 
-        self.ap_theta_ratio = self.rng.choice(ekf_config["measurement_noise"]["aperture"]["d_ap_theta_ratio"])
-        self.ap_phi_ratio = self.rng.choice(ekf_config["measurement_noise"]["aperture"]["d_ap_phi_ratio"]) 
+        aperture = ekf_config["measurement_noise"]["aperture"]
+        self.ap_theta_choices = aperture_choices(aperture["d_ap_theta_ratio"], "d_ap_theta_ratio")
+        self.ap_phi_choices = aperture_choices(aperture["d_ap_phi_ratio"], "d_ap_phi_ratio")
+        self.reset(seed)
         noise_config = ekf_config["measurement_noise"]
         # PyYAML may load scientific notation without an exponent sign as text.
         self.range_variance_bounds = (
@@ -41,6 +44,11 @@ class BSMeasurement:
             float(noise_config["min_angle_variance"]),
             float(noise_config["max_angle_variance"]),
         )
+
+    def reset(self, seed=None):
+        rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(1, self.bs_id)))
+        self.ap_theta_ratio = float(rng.choice(self.ap_theta_choices))
+        self.ap_phi_ratio = float(rng.choice(self.ap_phi_choices))
 
     def update_bs_pos(self, bs_pos):
         """

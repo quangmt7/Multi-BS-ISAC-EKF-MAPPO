@@ -42,7 +42,8 @@ class BaseISACEnv(ABC):
         self.num_slices = self.slice_layout.num_slices
         self.num_ue_1embb = sys_config["num_ue_1embb"]
         self.num_ue_1urllc = sys_config["num_ue_1urllc"]
-        self.num_targets = sys_config["num_target"]
+        self.target_shape = self.slice_layout.target_shape
+        self.num_targets = self.slice_layout.num_targets
         self.num_ue = self.num_embb * self.num_ue_1embb + self.num_urllc * self.num_ue_1urllc
         self.bwp = list(sys_config["bwp"])
         self.nPrb = list(sys_config["nPrb"])
@@ -98,10 +99,12 @@ class BaseISACEnv(ABC):
         # CommunicationManager's API aggregates all BSs; call it once per step.
         self.comm_managers = [CommunicationManager(config, b) for b in range(self.num_bs)]
         self.detection_list = [Detection(self.p_fa) for _ in range(self.num_bs)]
-        self.measurement_list = [BSMeasurement(b, ekf_config) for b in range(self.num_bs)]
+        self.measurement_list = [BSMeasurement(b, ekf_config, seed=sys_config["simulation"].get("seed", 42))
+                                 for b in range(self.num_bs)]
         self.ekf_common = EKF(
             ekf_config["state_dim"], ekf_config["measurement_dim"], self.num_targets,
-            ekf_config["dt"], self.scenario.get_process_noise_cov(), ekf_config["initial_covariance"])
+            ekf_config["dt"], self.scenario.get_process_noise_cov(), ekf_config["initial_covariance"],
+            target_shape=self.target_shape)
         self.numBit = np.zeros((self.num_urllc, self.num_ue_1urllc), dtype=float)
         self.URLLC_Latency = np.zeros_like(self.numBit)
         self.eMBB_Thr = np.zeros((self.num_embb, self.num_ue_1embb), dtype=float)
@@ -135,13 +138,15 @@ class BaseISACEnv(ABC):
         """Reset traffic, resource history, estimator and all per-episode metrics."""
         if seed is not None:
             np.random.seed(seed)
-        self.channel.rng = np.random.default_rng(seed)
+        self.channel.reset(seed)
         self.current_step = 0
         self.measurement_seed = int(np.random.SeedSequence(seed).generate_state(1)[0])
         data = self.scenario.reset(seed=seed)
+        self.channel.rcs = self.scenario.rcs_sqm.copy()
+        self.channel.Km = self.scenario.Km.copy()
         self.bs_positions = data["bs_positions"]
         self.ue_positions = data["ue_positions"]
-        self.target_states = data["target_states"]
+        self.target_states = data["target_states"].reshape(self.num_targets, 6)
         self.ue_mask = self.scenario.get_ue_mask().astype(bool)
         self.ue_indices = np.argwhere(self.ue_mask)
         self.aoi = np.zeros(self.num_targets, dtype=float)
@@ -150,7 +155,7 @@ class BaseISACEnv(ABC):
         self.last_measurements = [[] for _ in range(self.num_targets)]
         for b, measurement in enumerate(self.measurement_list):
             measurement.update_bs_pos(self.bs_positions[b])
-        self.ekf_common.update_state(self._sample_initial_estimates(self.target_states, seed))
+        self.ekf_common.update_state(self._sample_initial_estimates(self.target_states, seed).reshape(*self.target_shape, 6))
         self.pred_target_states = np.asarray(self.ekf_common.state_list).copy()
         self.last_u_pos, self.last_u_vel = self._get_uncertainty_summary()
         self.numBit.fill(0)
@@ -165,7 +170,7 @@ class BaseISACEnv(ABC):
         self.last_h_sens = np.zeros((self.num_bs, self.num_targets), dtype=float)
         self.cost_by_bs = np.zeros((self.num_bs, self.cost_max.size), dtype=float)
         self.X_c = np.zeros((self.num_bs, len(self.bwp), self.num_comm_slices, self.ue_mask.shape[1], self.max_prb))
-        self.X_s = np.zeros((self.num_bs, len(self.bwp), self.num_targets, self.max_prb))
+        self.X_s = np.zeros((self.num_bs, len(self.bwp), *self.target_shape, self.max_prb))
         self.served_ues = np.zeros(self.ue_mask.shape, dtype=bool)
         self.qos_served_ues = np.zeros(self.ue_mask.shape, dtype=bool)
         self.sinr_comm = np.zeros_like(self.X_c)
@@ -211,7 +216,7 @@ class BaseISACEnv(ABC):
         self.budget = budget.copy()
 
     def action_mapping(self, actions_prb):
-        """Return X_c [B,W,S,Umax,Rmax], X_s [B,W,M,Rmax]."""
+        """Return X_c [B,W,S,Umax,Rmax], X_s [B,W,ST,M,Rmax]."""
         if not self._has_reset:
             raise RuntimeError("reset() is required before allocating resources")
         if hasattr(actions_prb, "detach"):
@@ -246,7 +251,7 @@ class BaseISACEnv(ABC):
         used = (actions > 0).sum(axis=2)
         self.n_res = self.total_prb - used.sum(axis=1)
         self.p_res = np.maximum(0., self.p_max - used @ self.pEach)
-        return x_c, x_s
+        return x_c, x_s.reshape(self.num_bs, len(self.bwp), *self.target_shape, self.max_prb)
 
     def _reward_components(self, aoi, u_pos, u_vel, normalized_cost, service_ratios, prob_suc, *, frame=False, weights=None, shaping=None):
         """Positive benefits to maximize; frame service ratios are flat per-slice."""
@@ -261,11 +266,12 @@ class BaseISACEnv(ABC):
             + np.exp(-ku * np.asarray(u_vel) / self.u_vel_max)))
         r_cost = float(3 - np.asarray(normalized_cost).sum())
         r_service = float(np.mean(1 - np.exp(-ks * np.asarray(service_ratios))))
-        penalty = self.c2 * np.average(np.maximum((u_pos/self.u_pos_max) - 1, 0)) + \
-                  self.c3 * np.average(np.maximum((u_vel/self.u_vel_max) - 1, 0)) + \
-                  self.c4 * np.average(np.minimum(prob_suc - 1, 0))
-        reward = float(self.alpha * sensing_aoi + self.beta * sensing_uncertainty
-                       + self.gamma * r_cost + self.lambda_service * r_service + penalty)
+        penalty = float(
+            self.c1_position * np.mean(np.maximum(np.asarray(u_pos) / self.u_pos_max - 1., 0.))
+            + self.c2_velocity * np.mean(np.maximum(np.asarray(u_vel) / self.u_vel_max - 1., 0.))
+            + self.c3_sensing * np.mean(np.maximum(1. - np.asarray(prob_suc), 0.)))
+        reward = float(alpha * sensing_aoi + beta * sensing_uncertainty
+                       + gamma * r_cost + service_weight * r_service - penalty)
         return reward, {"r_aoi": sensing_aoi, "r_uncertainty": sensing_uncertainty,
                         "r_cost": r_cost, "r_comm": r_service, "r_penalty": penalty}
 
@@ -284,22 +290,26 @@ class BaseISACEnv(ABC):
 
     def step(self, actions_prb):
         """Advance one physical step; return observations, scalar reward and diagnostics."""
-        x_c, x_s = self.action_mapping(actions_prb)  # Validate before advancing time.
+        x_c, grouped_x_s = self.action_mapping(actions_prb)
+        x_s = grouped_x_s.reshape(self.num_bs, len(self.bwp), self.num_targets, self.max_prb)
         self.current_step += 1
         self.last_BWP_slice = self.BWP_slice.copy()
         self.BWP_slice = (self.slice_layout.prb_counts(x_s, x_c) > 0).astype(np.int8)
         self.scenario.step_targets()
-        self.target_states = self.scenario.get_target_states()
+        self.target_states = self.scenario.get_target_states().reshape(self.num_targets, 6)
         for m in range(self.num_targets):
             self.ekf_common.predict(m)
         self.pred_target_states = np.asarray(self.ekf_common.state_list).copy()
         channel_out = self.channel.step(
-            X_c=x_c, X_s=x_s, bs_pos=self.bs_positions, ue_pos=self.ue_positions,
-            target_pos=self.target_states[:, :3], pred_target_pos=self.pred_target_states[:, :3])
+            X_c=x_c, X_s=grouped_x_s, bs_pos=self.bs_positions, ue_pos=self.ue_positions,
+            target_pos=self.target_states[:, :3].reshape(*self.target_shape, 3),
+            pred_target_pos=self.pred_target_states[:, :3].reshape(*self.target_shape, 3))
+        channel_out["sensing_sinr_prb"] = channel_out["sensing_sinr_prb"].reshape(self.num_bs, len(self.bwp), self.num_targets, self.max_prb)
+        channel_out["effective_sensing_sinr"] = channel_out["effective_sensing_sinr"].reshape(self.num_bs, self.num_targets)
         comm = self.comm_managers[0]
         self.sinr_comm = channel_out["comm_sinr_prb"].copy()
         spectral_eff = np.log2(1.0 + np.maximum(self.sinr_comm, 0.0))
-        self.X_c, self.X_s = x_c.copy(), x_s.copy()
+        self.X_c, self.X_s = x_c.copy(), grouped_x_s.copy()
         self.served_ues = x_c.any(axis=(0, 1, 4))
         self.sinr_sensing_prb = channel_out["sensing_sinr_prb"].copy()
         self.sinr_comm_mean = self.sinr_comm.sum(axis=(1, 4)) / self.total_prb
@@ -414,13 +424,15 @@ class BaseISACEnv(ABC):
             "energy_cost": float(cost[0]), "switch_cost": float(cost[1]),
             "guardband_cost": float(cost[2]),
             "cost_by_bs": self.cost_by_bs.copy(), "local_rewards": local_rewards}
+        info["subframes_per_frame"] = int(self.config["system_parameters"]["simulation"]["num_subframes_per_frame"])
         info.update(reward_info)
+        self.sinr_sensing_prb = self.sinr_sensing_prb.reshape(self.num_bs, len(self.bwp), *self.target_shape, self.max_prb)
         return (self._get_local_observations(), self._get_global_state(), reward,
                 lost, bool(self.current_step >= self.max_steps), info)
 
     def _get_uncertainty_summary(self):
         pos, vel = self.ekf_common.get_uncer()
-        return np.asarray(pos, dtype=np.float32), np.asarray(vel, dtype=np.float32)
+        return np.asarray(pos, dtype=np.float32).ravel(), np.asarray(vel, dtype=np.float32).ravel()
 
     def _get_local_uncertainty(self, bs_index):
         return self._get_uncertainty_summary()
@@ -466,6 +478,7 @@ class BaseISACEnv(ABC):
                                 self._switching_by_bs(), self._guardband_by_bs()))
 
     def _energy_by_bs(self, x_c, x_s):
+        x_s = np.asarray(x_s).reshape(self.num_bs, len(self.bwp), self.num_targets, self.max_prb)
         power = (x_c.sum(axis=(2, 3, 4)) + x_s.sum(axis=(2, 3))) @ self.pEach
         return power * self.dt / self.pa_efficiency
 

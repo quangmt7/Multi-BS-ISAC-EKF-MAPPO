@@ -217,9 +217,20 @@ class ResultArtifacts:
         """
 
         episodes, values = self._series(records, key)
+        xlabel = "Episode"
+        if key in ("u_pos_mean", "u_vel_mean"):
+            # Episode means are sampled at common elapsed physical-frame boundaries.
+            points = [(r["global_step"] / r.get("subframes_per_frame", 10), float(r[key])) for r in records
+                      if r.get("global_step", 0) > 0 and r["global_step"] % (40 * r.get("subframes_per_frame", 10)) == 0
+                      and isinstance(r.get(key), (int, float)) and np.isfinite(r[key])]
+            episodes = np.asarray([x for x, _ in points])
+            values = np.asarray([y for _, y in points])
+            xlabel = "Physical frame (episode mean, every 40 frames)"
         fig, ax = plt.subplots(figsize=(10, 5))
         ax.plot(episodes, values, color="#2563eb", linewidth=1.2)
-        ax.set(title=label, xlabel="Episode", ylabel=label)
+        if not len(episodes):
+            ax.text(0.5, 0.5, "No samples at the requested interval", ha="center", transform=ax.transAxes)
+        ax.set(title=label, xlabel=xlabel, ylabel=label)
         ax.grid(alpha=0.2)
         return self._save(fig, filename)
 

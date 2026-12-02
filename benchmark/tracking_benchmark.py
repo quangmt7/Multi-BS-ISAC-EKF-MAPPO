@@ -36,9 +36,9 @@ class TrackingReference:
             cfg["initial_covariance"],
         )
         self.group = "aggregate_bwps_" + "_".join(map(str, env.bwp))
-        self.pcrb = PCRB(*args, False, bwp_ids=[self.group])
-        self.local = [EKF(*args) for _ in range(env.num_bs)]
-        initial = np.asarray(env.ekf_common.state_list).copy()
+        self.pcrb = PCRB(*args, False, bwp_ids=[self.group], target_shape=env.target_shape)
+        self.local = [EKF(*args, target_shape=env.target_shape) for _ in range(env.num_bs)]
+        initial = np.asarray(env.ekf_common.state_list).reshape(*env.target_shape, 6).copy()
         self.pcrb.update_state(initial)
         for ekf in self.local:
             ekf.update_state(initial)
@@ -48,7 +48,7 @@ class TrackingReference:
             self.pcrb.predict(m)
             for ekf in self.local:
                 ekf.predict(m)
-        self.pcrb.set_linearization_states(env.target_states)
+        self.pcrb.set_linearization_states(env.target_states.reshape(*env.target_shape, 6))
         for m, observations in enumerate(env.last_measurements):
             self.pcrb.update(
                 m, [(self.group, env.bs_positions[b], z, r) for b, z, r in observations]
@@ -180,8 +180,10 @@ class TrackingBenchmarkRunner:
         )
         return results
 
-    def save_and_plot(self, results, output_dir=None):
+    def save_and_plot(self, results, output_dir=None, interval_frames=40):
         import matplotlib.pyplot as plt
+        if interval_frames not in (30, 40):
+            raise ValueError("interval_frames must be 30 or 40")
 
         output = (
             Path(__file__).resolve().parents[1] / "results" / "tracking"
@@ -204,13 +206,18 @@ class TrackingBenchmarkRunner:
                 ("joint", "Joint EKF"),
                 ("pcrb", "Conditional covariance reference"),
             ):
-                ax.plot(results["slots"], results[f"{kind}_{suffix}"], label=label)
+                steps = np.asarray(results["slots"])
+                frame_size = self.config["system_parameters"]["simulation"]["num_subframes_per_frame"]
+                keep = steps % (interval_frames * frame_size) == 0
+                ax.plot(steps[keep] / frame_size, np.asarray(results[f"{kind}_{suffix}"])[keep], marker="o", label=label)
             ax.set(
-                xlabel="Physical step (1 ms)",
+                xlabel=f"Physical frame ({frame_size} steps per frame)",
                 ylabel=f"Covariance trace ({unit})",
                 yscale="log",
             )
             ax.legend()
+            if not keep.any():
+                ax.text(0.5, 0.5, f"No samples: need at least {interval_frames * frame_size} physical steps", ha="center", transform=ax.transAxes)
             fig.tight_layout()
             fig.savefig(output / f"tracking_{kind}_uncertainty.png", dpi=160)
             plt.close(fig)
@@ -227,10 +234,16 @@ def main(argv=None):
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out-dir", type=Path, default=root / "results" / "tracking")
     parser.add_argument("--heuristic", action="store_true")
+    parser.add_argument("--steps", type=int, default=None)
+    parser.add_argument("--plot-interval-frames", type=int, choices=(30, 40), default=40)
     args = parser.parse_args(argv)
     runner = TrackingBenchmarkRunner(args.config_dir, args.checkpoint)
+    if args.steps is not None:
+        if args.steps <= 0:
+            raise ValueError("steps must be positive")
+        runner.env.max_steps = runner.max_steps = args.steps
     results = runner.run_benchmark(args.episodes, args.seed, args.heuristic)
-    runner.save_and_plot(results, args.out_dir)
+    runner.save_and_plot(results, args.out_dir, args.plot_interval_frames)
 
 
 if __name__ == "__main__":

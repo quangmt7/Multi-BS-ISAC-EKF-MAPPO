@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 import numpy as np
+from ppo.utils.slice_layout import SliceLayout
 import torch
 
 
@@ -67,7 +68,7 @@ class RuntimeContract:
             dims["num_embb"] * dims["num_ue_1embb"]
             + dims["num_urllc"] * dims["num_ue_1urllc"]
         )
-        self.max_destination = int(dims["num_target"] + num_ue)
+        self.max_destination = int(SliceLayout(system).num_targets + num_ue)
 
     def observation_dimensions(
         self, local_observations: Any, global_state: Any

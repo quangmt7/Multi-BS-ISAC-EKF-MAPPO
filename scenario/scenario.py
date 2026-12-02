@@ -1,5 +1,7 @@
 
 import numpy as np
+from ppo.utils.slice_layout import SliceLayout
+from comUtils.physical_parameters import target_properties
 from typing import Dict, List, Optional, Tuple, Union
 from scipy.special import erfinv, erfc
 import math
@@ -120,9 +122,10 @@ class Scenario:
         self.num_ue_1urllc = int(sp["num_ue_1urllc"])
         self.num_slices = (self.num_embb_slices + self.num_urllc_slices)
         self.num_ues_max = max(self.num_ue_1embb, self.num_ue_1urllc)
-        self.num_sensing_slices = int(sp["num_sensing_slices"])
+        self.num_sensing_slices = int(sp.get("num_sensing_slices", sp["num_target"]))
         self.K = (self.num_embb_slices * self.num_ue_1embb + self.num_urllc_slices * self.num_ue_1urllc)
-        self.M = int(sp["num_target"])
+        self.target_shape = SliceLayout(sp).target_shape
+        self.M = int(np.prod(self.target_shape))
         
 
         self.slice_type = np.concatenate([np.zeros(self.num_embb_slices, dtype=np.int32),
@@ -159,7 +162,8 @@ class Scenario:
         # 3. Tham số kênh truyền, Beamforming và Can nhiễu
         ci = sp.get("channel_and_interference", {})
         self.shadowing_std_db = float(ci.get("shadowing_std_db", 6.0))              # sigma_SF = 6.0 dB 
-        self.rcs_sqm          = float(ci.get("target_rcs_sqm", 1.0))
+        self.target_settings = ci
+        self.rcs_sqm, self.Km = target_properties(ci, self.M, seed)
 
         # Đặc tính ăng-ten & Beamforming 
         self.num_antennas_bs  = int(ci.get("num_antennas_bs", 64))                  # N_b = 64
@@ -278,27 +282,24 @@ class Scenario:
         Khởi tạo M mục tiêu cảm biến với vị trí và vận tốc ban đầu ngẫu nhiên.
         """
         target_list = []
-        for s in range(self.num_sensing_slices):
-            slice_target = []
-            for m in range(self.M):
-                x_m   = self.rng.uniform(0.0, self.area_x)
-                y_m   = self.rng.uniform(0.0, self.area_y)
-                z_m   = self.rng.uniform(self.tgt_h_min, self.tgt_h_max)
+        for m in range(self.M):
+            x_m   = self.rng.uniform(0.0, self.area_x)
+            y_m   = self.rng.uniform(0.0, self.area_y)
+            z_m   = self.rng.uniform(self.tgt_h_min, self.tgt_h_max)
 
-                v_mag = self.rng.uniform(self.tgt_v_min, self.tgt_v_max)
-                theta = self.rng.uniform(0.0, 2.0 * np.pi)
-                vx_m  = v_mag * np.cos(theta)
-                vy_m  = v_mag * np.sin(theta)
-                vz_m  = self.rng.uniform(-0.5, 0.5)
+            v_mag = self.rng.uniform(self.tgt_v_min, self.tgt_v_max)
+            theta = self.rng.uniform(0.0, 2.0 * np.pi)
+            vx_m  = v_mag * np.cos(theta)
+            vy_m  = v_mag * np.sin(theta)
+            vz_m  = self.rng.uniform(-0.5, 0.5)
 
-                state_m = np.array([x_m, y_m, z_m, vx_m, vy_m, vz_m], dtype=np.float64)
-                slice_target.append(SensingTarget(
-                    target_id=m,
-                    state=state_m,
-                    rcs=self.rcs_sqm,
-                    init_aoi=0
-                ))
-            target_list.append(slice_target)
+            state_m = np.array([x_m, y_m, z_m, vx_m, vy_m, vz_m], dtype=np.float64)
+            target_list.append(SensingTarget(
+                target_id=m,
+                state=state_m,
+                rcs=self.rcs_sqm[m],
+                init_aoi=0
+            ))
         return target_list
 
     def reset(self, seed: Optional[int] = None) -> Dict:
@@ -308,6 +309,7 @@ class Scenario:
         if seed is not None:
             self.rng = np.random.default_rng(seed)
 
+        self.rcs_sqm, self.Km = target_properties(self.target_settings, self.M, seed)
         self.ues          = self._init_ues()
         self.targets      = self._init_targets()
         self.current_slot = 0
@@ -342,19 +344,18 @@ class Scenario:
         return ue_mask
 
     def get_target_states(self) -> np.ndarray:
-        return np.stack([np.stack([tgt.state for tgt in sl]) for sl in self.targets])
+        return np.stack([tgt.state for tgt in self.targets]).reshape(*self.target_shape, 6)
 
     def get_target_positions(self) -> np.ndarray:
-        return np.stack([np.stack([tgt.position for tgt in sl]) for sl in self.targets])
+        return np.stack([tgt.position for tgt in self.targets]).reshape(*self.target_shape, 3)
 
     def get_aoi(self) -> np.ndarray:
-        return np.array([[tgt.aoi for tgt in sl] for sl in self.targets])
+        return np.array([tgt.aoi for tgt in self.targets], dtype=np.float64).reshape(self.target_shape)
 
     def get_distance_bs_target(self) -> np.ndarray:
-        bs_pos = self.get_bs_positions()
+        bs_pos  = self.get_bs_positions()
         tgt_pos = self.get_target_positions()
-
-        return np.linalg.norm(bs_pos[:,None,None,:] - tgt_pos[None,:,:,:], axis=-1)
+        return np.linalg.norm(bs_pos[:, None, None, :] - tgt_pos[None, :, :, :], axis=3)
 
     def get_distance_bs_ue(self) -> np.ndarray:
         """
@@ -369,16 +370,15 @@ class Scenario:
 
     def step_targets(self) -> None:
         """Advance targets once; reflect velocity at the simulation boundaries."""
-        for sl in self.targets:
-            for tgt in sl:
-                noise = self.rng.multivariate_normal(np.zeros(6), self.Q_m)
-                state = self.F @ tgt.state + noise
-                for axis, lo, hi in ((0, 0.0, self.area_x), (1, 0.0, self.area_y),
-                                    (2, self.tgt_h_min, self.tgt_h_max)):
-                    if state[axis] < lo or state[axis] > hi:
-                        state[axis + 3] = -state[axis + 3]
-                        state[axis] = np.clip(state[axis], lo, hi)
-                tgt.state = state
+        for tgt in self.targets:
+            noise = self.rng.multivariate_normal(np.zeros(6), self.Q_m)
+            state = self.F @ tgt.state + noise
+            for axis, lo, hi in ((0, 0.0, self.area_x), (1, 0.0, self.area_y),
+                                 (2, self.tgt_h_min, self.tgt_h_max)):
+                if state[axis] < lo or state[axis] > hi:
+                    state[axis + 3] = -state[axis + 3]
+                    state[axis] = np.clip(state[axis], lo, hi)
+            tgt.state = state
         self.current_slot += 1
 
     def get_process_noise_cov(self):

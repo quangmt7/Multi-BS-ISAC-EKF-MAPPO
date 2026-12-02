@@ -6,7 +6,7 @@ hierarchical_parameters:
     subframes_per_frame: 10            # F = 10 subframes trong 1 Frame (SAC ra quyết định mỗi 10 ms)
     total_episodes: 12000               # Tổng số episode huấn luyện hierarchical
     episode_length: 50                # Số subframe trong 1 episode (50 subframes = 5 frames)
-    save_interval: 20                  # Lưu checkpoint sau mỗi 20 episodes
+    save_interval: 8                   # 8 episode × 50 bước = 40 frame giữa các checkpoint
     log_interval: 1                    # Ghi log sau mỗi 1 episode
     seed: 42                           # Random seed cố định để tái lập kết quả
     device: "cuda"                     # "cuda" hoặc "cpu"

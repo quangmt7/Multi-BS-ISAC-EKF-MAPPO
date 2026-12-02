@@ -13,11 +13,15 @@ class PCRB:
         process_noise,
         initial_covariances,
         sepBS,
-        bwp_ids=None
+        bwp_ids=None,
+        target_shape=None
     ):
         self.state_dim = state_dim
         self.measurement_dim = measurement_dim
         self.num_target = num_target
+        self.target_shape = (num_target,) if target_shape is None else tuple(target_shape)
+        if int(np.prod(self.target_shape)) != num_target:
+            raise ValueError("target_shape must describe every target exactly once")
         self.dt = dt
         self.sepBS = sepBS
 
@@ -161,18 +165,15 @@ class PCRB:
             dtype=float
         )
 
-        if states.shape != (
-            self.num_target,
-            self.state_dim
-        ):
+        if states.shape != (*self.target_shape, self.state_dim):
             raise ValueError(
                 "states_list must have shape "
-                "(num_target, state_dim)"
+                f"{(*self.target_shape, self.state_dim)}"
             )
 
         self.state_list = [
             state.copy()
-            for state in states
+            for state in states.reshape(self.num_target, self.state_dim)
         ]
 
         self.covariance_list = [
@@ -219,18 +220,15 @@ class PCRB:
             dtype=float
         )
 
-        if states.shape != (
-            self.num_target,
-            self.state_dim
-        ):
+        if states.shape != (*self.target_shape, self.state_dim):
             raise ValueError(
                 "states_list must have shape "
-                "(num_target, state_dim)"
+                f"{(*self.target_shape, self.state_dim)}"
             )
 
         self.state_list = [
             state.copy()
-            for state in states
+            for state in states.reshape(self.num_target, self.state_dim)
         ]
 
     # =========================================================
@@ -521,8 +519,8 @@ class PCRB:
     def get_uncer(self):
 
         return (
-            self.u_pos.copy(),
-            self.u_vel.copy()
+            self.u_pos.reshape(self.target_shape).copy(),
+            self.u_vel.reshape(self.target_shape).copy()
         )
 
     # =========================================================
@@ -572,23 +570,23 @@ class PCRB:
     def record(self):
 
         self.position_history.append(
-            self.u_pos.copy()
+            self.u_pos.reshape(self.target_shape).copy()
         )
 
         self.velocity_history.append(
-            self.u_vel.copy()
+            self.u_vel.reshape(self.target_shape).copy()
         )
 
         self.covariance_history.append(
             np.asarray(
                 self.covariance_list
-            ).copy()
+            ).reshape(*self.target_shape, self.state_dim, self.state_dim).copy()
         )
 
         self.bwp_information_history.append({
             bwp_id: np.asarray(
                 self.bwp_information[bwp_id]
-            ).copy()
+            ).reshape(*self.target_shape, self.state_dim, self.state_dim).copy()
             for bwp_id in self.bwp_ids
         })
 
@@ -602,17 +600,17 @@ class PCRB:
 
             return {
                 "position_uncertainty": np.empty(
-                    (0, self.num_target)
+                    (0, *self.target_shape)
                 ),
 
                 "velocity_uncertainty": np.empty(
-                    (0, self.num_target)
+                    (0, *self.target_shape)
                 ),
 
                 "covariance_bound": np.empty(
                     (
                         0,
-                        self.num_target,
+                        *self.target_shape,
                         self.state_dim,
                         self.state_dim
                     )
@@ -622,7 +620,7 @@ class PCRB:
                     bwp_id: np.empty(
                         (
                             0,
-                            self.num_target,
+                            *self.target_shape,
                             self.state_dim,
                             self.state_dim
                         )

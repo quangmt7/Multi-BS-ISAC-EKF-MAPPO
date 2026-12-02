@@ -3,13 +3,13 @@ system_parameters:
   # ----------------------------------------------------------------------------
   # 1. Quy mô hệ thống (Network Entities & Sets)
   # ----------------------------------------------------------------------------
-  num_bs: 5                            # B = 5 trạm BS
-  num_embb: 1                          # số slice embb
-  num_urllc: 1                         # số slice urllc
-  num_ue_1embb: 6                      # số UE/1 slice embb
-  num_ue_1urllc: 6                     # số UE/1 slice urllc
-  num_sensing_slices: 1                # All sensing targets share one resource slice
-  num_target: 5                        # số mục tiêu di động cần theo dõi (Targets)
+  num_bs: 10                           # Số trạm BS
+  num_embb: 5                          # Số slice eMBB
+  num_urllc: 5                         # Số slice URLLC
+  num_ue_1embb: 5                      # Số UE trong mỗi slice eMBB
+  num_ue_1urllc: 5                     # Số UE trong mỗi slice URLLC
+  num_sensing_slices: 4                # Số slice sensing
+  num_target: 5                        # Số target mỗi slice sensing; tổng 4 × 5 = 20
 
   # ----------------------------------------------------------------------------
   # 2. Cấu hình vô tuyến và OFDM 5G NR (Radio Resources & Numerology)
@@ -100,9 +100,9 @@ system_parameters:
   # 7. Không gian kịch bản 3D (Simulation Scenario Geography)
   # ----------------------------------------------------------------------------
   scenario:
-    area_size_x_m: 200.0              # L_x: Kích thước vùng mô phỏng trục X: 200.0 m
-    area_size_y_m: 200.0              # L_y: Kích thước vùng mô phỏng trục Y: 200.0 m
-    area_size_z_m: 50.0               # L_z: Giới hạn độ cao trục Z: 50.0 m
+    area_size_x_m: 1000.0              # Kích thước vùng mô phỏng trục X (m)
+    area_size_y_m: 1000.0              # Kích thước vùng mô phỏng trục Y (m)
+    area_size_z_m: 500.0               # Giới hạn độ cao trục Z (m)
     bs_height_m: 25.0                  # Độ cao đặt antenna trạm BS: 25.0 m
     ue_height_m: 1.5                   # Độ cao thiết bị người dùng UE: 1.5 m
     target_height_min_m: 10.0          # Độ cao bay tối thiểu của target: 10.0 m
