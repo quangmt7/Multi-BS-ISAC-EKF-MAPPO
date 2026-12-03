@@ -54,3 +54,11 @@ Output/script kiểm thử tạm đã xóa. Chưa chạy training dài để đ�
 - Hình training dùng trung bình episode tại mốc frame, khác với uncertainty tức thời của trajectory trong tracking benchmark. Không diễn giải chúng như cùng một phép đo.
 - Nếu thay độ dài episode bằng CLI, tính lại save_interval để giữ khoảng checkpoint 40 frame. Tổng số bước/frame được lấy từ metadata cho đồ thị training; log cũ thiếu metadata dùng mặc định 10.
 - Cần quan sát hội tụ, QoS, sai số vận tốc thực và đánh giá policy trên seed giữ riêng; việc các kiểm tra chức năng đã qua chưa chứng minh hiệu năng nghiên cứu.
+
+## State SAC trung bình theo sensing slice — cập nhật 03/12/2026
+
+- AoI, uncertainty vị trí và vận tốc trong state SAC được lấy trung bình các target trong từng slice, sau đó mới chuẩn hóa/clipping. Sau frame, lấy dữ liệu trung bình theo thời gian từ frame summary rồi gộp theo slice.
+- State SAC gồm 5 tỷ lệ eMBB + 5 tỷ lệ URLLC + 3 cost + 4 AoI + 4 uncertainty vị trí + 4 uncertainty vận tốc = 25 chiều (trước là 73).
+- State DQN/PPO giữ chi tiết từng target; action SAC vẫn phân bổ quota theo 14 slice, 280 chiều. Reward và metric không đổi.
+- Cần run mới: checkpoint/replay SAC 73 chiều không dùng để resume mạng 25 chiều.
+- Kiểm tra: fixture trung bình đúng trước clipping ở reset/frame summary; hierarchical multi và single 2 × 11 bước có SAC critic 3/DQN 21 cập nhật; state 25, action 280. Cấu hình batch/warmup giảm riêng trong test, output tạm đã xóa. Bản sửa đã kiểm tra và được cập nhật cùng source.

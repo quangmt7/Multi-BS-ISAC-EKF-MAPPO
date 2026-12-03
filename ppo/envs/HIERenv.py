@@ -119,10 +119,10 @@ class HierISACEnv(BaseISACEnv):
 
     @property
     def sac_state_dim(self):
-        return int(self.num_embb + self.num_urllc + len(self.cost_max) + 3 * self.num_targets)
+        return int(self.num_embb + self.num_urllc + len(self.cost_max) + 3 * self.num_sensing_slices)
 
     def get_sac_state(self):
-        """Construct the frame-level state for the SAC meta-controller."""
+        """Frame state with mean AoI and uncertainty per sensing slice."""
         summary = getattr(self, "last_frame_summary", None)
         if summary is not None:
             delta_e = np.asarray(summary["delta_E"], dtype=np.float32)
@@ -138,6 +138,9 @@ class HierISACEnv(BaseISACEnv):
             aoi = np.asarray(self.aoi, dtype=np.float32)
             u_pos, u_vel = self._get_uncertainty_summary()
 
+        aoi = np.asarray(aoi).reshape(self.target_shape).mean(axis=1)
+        u_pos = np.asarray(u_pos).reshape(self.target_shape).mean(axis=1)
+        u_vel = np.asarray(u_vel).reshape(self.target_shape).mean(axis=1)
         aoi_norm = np.clip(aoi / self.a_max, 0.0, 1.0).astype(np.float32)
         u_pos_norm = np.clip(u_pos / self.u_pos_max, 0.0, 1.0).astype(np.float32)
         u_vel_norm = np.clip(u_vel / self.u_vel_max, 0.0, 1.0).astype(np.float32)
