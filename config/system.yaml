@@ -53,6 +53,9 @@ system_parameters:
     shadowing_std_db: 6.0              # sigma_SF: Độ lệch chuẩn suy hao che khuất Log-normal (dB)
     target_rcs_sqm: [1.0, 1.2]                # Khoảng diện tích phản xạ hiệu dụng radar (RCS): sigma_rcs = 1.0 m^2
     Km: [0.2, 0.5]                      # Tốc độ thay đổi rcs : rcs = rcs hiệu dụng * (1 + Km(cos(góc tới)))
+    CNR_ref: 0.0                       # Clutter tham chiếu (dB)
+    clutter_alpha: 2.5                  # Tốc độ suy hao do môi trường
+    d_ref: 100.0                        # Khoảng cách tham chiếu
 
     # --- Đặc tính Anten & Beamforming ---
     num_antennas_bs: 64                # N_b = 64 phần tử antenna tại mỗi trạm BS
