@@ -17,7 +17,7 @@ system_parameters:
   # SCS = 30 kHz (Numerology mu = 1), 1 PRB = 12 subcarriers * 30 kHz = 360 kHz
   # ----------------------------------------------------------------------------
   bwp: [1,2]                           # BWP được dùng
-  nPrb: [30,30]                        # Số PRB của từng BWP
+  nPrb: [51,51]                        # Số PRB của từng BWP
   pEach: [5,5]                         # Công suất cố định mỗi PRB (mW); PHY đổi sang W
   cost_gb: 2                           # Hệ số eta trong công thức chi phí guard band ceil(eta * |mu_w - mu_w'|), cùng nguồn BWP
   urllc_packet_size_bits: 256          # Kích thước gói URLLC (bit)
@@ -52,7 +52,7 @@ system_parameters:
     pathloss_exponent_sensing: 2.0     # Số mũ suy hao 1 chiều radar: alpha_s = 2.0 (suy hao 2 chiều ~ d^4)
     shadowing_std_db: 6.0              # sigma_SF: Độ lệch chuẩn suy hao che khuất Log-normal (dB)
     target_rcs_sqm: [1.0, 1.2]                # Khoảng diện tích phản xạ hiệu dụng radar (RCS): sigma_rcs = 1.0 m^2
-    Km: [0.2, 0.5]                      # Tốc độ thay đổi rcs : rcs = rcs hiệu dụng * (1 + Km(cos(góc tới)))
+    Km: [0.2, 0.4]                      # Tốc độ thay đổi rcs : rcs = rcs hiệu dụng * (1 + Km(cos(góc tới)))
     CNR_ref: 0.0                       # Clutter tham chiếu (dB)
     clutter_alpha: 2.5                  # Tốc độ suy hao do môi trường
     d_ref: 100.0                        # Khoảng cách tham chiếu

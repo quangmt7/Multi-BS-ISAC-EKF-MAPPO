@@ -559,10 +559,10 @@ class CheckpointManager:
                     stream.write(line + "\n")
             os.replace(temporary_path, path)
         finally:
-            try:
-                temporary_path.unlink(
-                    missing_ok=True
-                )
-            except PermissionError:
+            #try:
+            #    temporary_path.unlink(
+            #        missing_ok=True
+            #    )
+            #except PermissionError:
                 pass
         return "a"

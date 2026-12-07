@@ -260,10 +260,10 @@ class BaseISACEnv(ABC):
             if weights is None else weights)
         ka, ku, ks = self.reward_k if shaping is None else shaping
         reduce_targets = np.mean if frame else np.sum
-        sensing_aoi = float(reduce_targets(np.exp(-ka * np.asarray(aoi) / self.a_max)))
+        sensing_aoi = float(reduce_targets(np.exp(-ka * np.mean(aoi / self.a_max))))
         sensing_uncertainty = float(reduce_targets(
-            np.exp(-ku * np.asarray(u_pos) / self.u_pos_max)
-            + np.exp(-ku * np.asarray(u_vel) / self.u_vel_max)))
+            np.exp(-ku * np.mean(u_pos / self.u_pos_max))
+            + np.exp(-ku * np.mean(u_vel / self.u_vel_max))))
         r_cost = float(3 - np.asarray(normalized_cost).sum())
         r_service = float(np.mean(1 - np.exp(-ks * np.asarray(service_ratios))))
         penalty = float(
