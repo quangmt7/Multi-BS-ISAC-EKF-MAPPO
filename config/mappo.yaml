@@ -53,9 +53,9 @@ mappo_parameters:
     gamma_power: 0.25                   # gamma: BWP cost benefit
     lambda_service: 0.25                # lambda: service benefit
   reward_shaping:
-    k_aoi: 1.0                          # Hệ số suy giảm của hàm exp(-k_aoi * AoI / A_max)
-    k_uncertainty: 1.0
-    k_service: 1.0
+    k_aoi: 0.5                          # Hệ số suy giảm của hàm exp(-k_aoi * AoI / A_max)
+    k_uncertainty: 0.5
+    k_service: 0.5
 
   # ----------------------------------------------------------------------------
   # 5. Các giá trị chuẩn hóa (Normalization Constants)

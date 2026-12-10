@@ -46,6 +46,9 @@ class WirelessChannel:
          self.c2s_eta0 = float(channel_config["c2s_leakage_eta0"])
          self.c2s_alpha = float(channel_config["c2s_leakage_alpha"])
          self.ibi_eta = float(channel_config["ibi_coupling_eta"])
+         self.clutter_cnr_ref_db = float(channel_config["CNR_ref"])
+         self.clutter_alpha = float(channel_config["clutter_alpha"])
+         self.clutter_d_ref = float(channel_config["d_ref"])
 
         # Reference path loss at 1m: beta0 = (lambda / (4 * pi * 1))^2
         # This should be taken through config file
@@ -306,17 +309,19 @@ class WirelessChannel:
 
         # Communication leakage, shape [B,W,M,R]
         c2s_interf = self.compute_c2s_interference(X_c)
+        # Clutter
+        clutter_interf = self._compute_clutter_flat(bs_pos, target_pos)
+        clutter_interf = clutter_interf[:, :, :, None]
 
         # Inter-BS interference, shape [B,W,M,R]
         if ibi_interf is None:
             ibi_interf = self._compute_ibi_interference_flat(X_s, X_c, bs_pos)
-        total_interf = (noise_power_w + c2s_interf + ibi_interf)
+        total_interf = (noise_power_w + c2s_interf + ibi_interf + clutter_interf)
 
         sensing_sinr_prb = np.where(X_s > 0, signal_power / np.maximum(total_interf, 1e-16), 0.0).astype(np.float32)
         
         # Γ_{b,m}, sum over W (BWP) and R (PRB)
         effective_sensing_sinr = np.sum(sensing_sinr_prb, axis=(1, 3)).astype(np.float32)
-
         return (effective_sensing_sinr, sensing_sinr_prb)
 
     def _get_comm_sinr_flat(self, X_c, X_s, bs_pos, ue_pos, pred_ue_pos=None, comm_gain=None, ibi_interf=None):
@@ -419,6 +424,22 @@ class WirelessChannel:
         distance = np.maximum(np.linalg.norm(diff, axis=-1), 1e-9)
         cos_alpha = np.clip(diff[..., 2] / distance, -1., 1.)
         return np.maximum(self.rcs[None, :] * (1. + self.Km[None, :] * cos_alpha), 1e-12)
+    
+    def _compute_clutter_flat(self, bs_pos, target_pos):
+        """
+        Calculate the clutter between BSs and targets
+        Returns
+        -------
+        clutter_power
+            [B,W,N]
+        """
+        diff = (np.asarray(target_pos)[None,:,:] - np.asarray(bs_pos)[:,None,:])
+
+        distance = np.maximum(np.linalg.norm(diff, axis=-1), 1.0)
+        cnr_db = (self.clutter_cnr_ref_db - 10.0 * self.clutter_alpha * np.log10(distance/self.clutter_d_ref))
+        cnr_lin = 10.0 ** (cnr_db / 10.0)
+        clutter = (cnr_lin[:,None,:] * self.noise_power * (2.0 ** np.asarray(self.bwp))[None,:,None])
+        return clutter.astype(np.float32)
 
     def _flat_positions(self, positions):
         array = np.asarray(positions)
@@ -436,6 +457,10 @@ class WirelessChannel:
         gain = self._compute_sensing_beamforming_gain_flat(
             bs_pos, self._flat_positions(target_pos), self._flat_positions(pred_target_pos))
         return gain.reshape(self.num_bs, *self.target_shape)
+    
+    def compute_clutter(self, bs_pos, target_pos):
+        clutter = self._compute_clutter_flat(bs_pos, self._flat_positions(target_pos))
+        return clutter.reshape(self.num_bs, len(self.bwp), *self.target_shape)
 
     def get_sensing_channel_gain(self, bs_pos, target_pos, pred_target_pos):
         gain = self._get_sensing_channel_gain_flat(

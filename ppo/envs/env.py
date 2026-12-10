@@ -214,6 +214,7 @@ class BaseISACEnv(ABC):
         if not self.bwp_mode and np.any(np.count_nonzero(budget, axis=1) > 1):
             raise ValueError("single-BWP permits at most one BWP per BS and slice")
         self.budget = budget.copy()
+        #print(self.budget)
 
     def action_mapping(self, actions_prb):
         """Return X_c [B,W,S,Umax,Rmax], X_s [B,W,ST,M,Rmax]."""
@@ -259,19 +260,19 @@ class BaseISACEnv(ABC):
             (self.alpha, self.beta, self.gamma, self.lambda_service)
             if weights is None else weights)
         ka, ku, ks = self.reward_k if shaping is None else shaping
-        reduce_targets = np.mean if frame else np.sum
-        sensing_aoi = float(reduce_targets(np.exp(-ka * np.asarray(aoi) / self.a_max)))
-        sensing_uncertainty = float(reduce_targets(
-            np.exp(-ku * np.asarray(u_pos) / self.u_pos_max)
-            + np.exp(-ku * np.asarray(u_vel) / self.u_vel_max)))
+        sensing_aoi = np.mean(np.exp(- ka * (np.asarray(aoi) / self.a_max)))
+        sensing_uncertainty = np.mean(np.exp(-ku * (np.asarray(u_pos) / self.u_pos_max))) + \
+            np.mean(np.exp(-ku * (np.asarray(u_vel) / self.u_vel_max)))
         r_cost = float(3 - np.asarray(normalized_cost).sum())
-        r_service = float(np.mean(1 - np.exp(-ks * np.asarray(service_ratios))))
+        r_service = np.average(1 - np.exp(-ks * np.asarray(service_ratios)))
         penalty = float(
-            self.c1_position * np.mean(np.maximum(np.asarray(u_pos) / self.u_pos_max - 1., 0.))
-            + self.c2_velocity * np.mean(np.maximum(np.asarray(u_vel) / self.u_vel_max - 1., 0.))
-            + self.c3_sensing * np.mean(np.maximum(1. - np.asarray(prob_suc), 0.)))
+            self.c1_position * np.average(np.maximum((u_pos / self.u_pos_max) - 1.0, 0.0))
+            + self.c2_velocity * np.average(np.maximum((u_vel / self.u_vel_max) - 1.0, 0.0))
+            + self.c3_sensing * np.average(np.maximum(self.p_d_min - prob_suc, 0.0)))
         reward = float(alpha * sensing_aoi + beta * sensing_uncertainty
                        + gamma * r_cost + service_weight * r_service - penalty)
+        #print(r_cost, " ", r_service, " ",sensing_aoi, " ",sensing_uncertainty)
+        #print(penalty)
         return reward, {"r_aoi": sensing_aoi, "r_uncertainty": sensing_uncertainty,
                         "r_cost": r_cost, "r_comm": r_service, "r_penalty": penalty}
 
