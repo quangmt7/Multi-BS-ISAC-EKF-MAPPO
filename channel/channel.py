@@ -322,7 +322,6 @@ class WirelessChannel:
         
         # Γ_{b,m}, sum over W (BWP) and R (PRB)
         effective_sensing_sinr = np.sum(sensing_sinr_prb, axis=(1, 3)).astype(np.float32)
-
         return (effective_sensing_sinr, sensing_sinr_prb)
 
     def _get_comm_sinr_flat(self, X_c, X_s, bs_pos, ue_pos, pred_ue_pos=None, comm_gain=None, ibi_interf=None):

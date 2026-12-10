@@ -34,6 +34,7 @@ class HierISACEnv(BaseISACEnv):
         if isinstance(num_subframes, bool) or not isinstance(num_subframes, (int, np.integer)) or num_subframes <= 0:
             raise ValueError("num_subframes must be a positive integer")
         quota, self.frame_ratios = self.apportion_budget(ratios)
+        #print(quota)
         self.set_budget(quota)
         self._frame_length = int(num_subframes)
         self._uses_frames = True
@@ -99,9 +100,15 @@ class HierISACEnv(BaseISACEnv):
         n = self._frame_steps
         cost = self._frame_cost / n
         aoi, up, uv = self._frame_aoi / n, self._frame_u_pos / n, self._frame_u_vel / n
+        #print(np.mean(up), np.std(up), np.mean(uv), np.std(uv))
+        aoi_slice = (aoi.reshape(self.target_shape).max(axis=1))
+        up_slice = (up.reshape(self.target_shape).max(axis=1))
+        uv_slice = (uv.reshape(self.target_shape).max(axis=1))
+        prob_slice = ((self._frame_prob_suc / n).reshape(self.target_shape).mean(axis=1))
         delta = self._frame_service / n
         normalized_cost = np.divide(cost, self.cost_max, out=np.zeros_like(self.cost_max), where=self.cost_max > 0)
-        reward, terms = self._reward_components(aoi, up, uv, normalized_cost, delta, self._frame_prob_suc / n, frame=True)
+        reward, terms = self._reward_components(aoi_slice, up_slice, uv_slice, normalized_cost, delta, 
+                                                prob_slice, frame=True)
         summary = dict(subframes=n, duration_seconds=n*self.slot_duration,
             cost_mean=cost.copy(), normalized_cost=normalized_cost.copy(),
             delta_E=delta[:self.num_embb].copy(), delta_U=delta[self.num_embb:].copy(),
@@ -138,9 +145,9 @@ class HierISACEnv(BaseISACEnv):
             aoi = np.asarray(self.aoi, dtype=np.float32)
             u_pos, u_vel = self._get_uncertainty_summary()
 
-        aoi = np.asarray(aoi).reshape(self.target_shape).mean(axis=1)
-        u_pos = np.asarray(u_pos).reshape(self.target_shape).mean(axis=1)
-        u_vel = np.asarray(u_vel).reshape(self.target_shape).mean(axis=1)
+        aoi = np.asarray(aoi).reshape(self.target_shape).max(axis=1)
+        u_pos = np.asarray(u_pos).reshape(self.target_shape).max(axis=1)
+        u_vel = np.asarray(u_vel).reshape(self.target_shape).max(axis=1)
         aoi_norm = np.clip(aoi / self.a_max, 0.0, 1.0).astype(np.float32)
         u_pos_norm = np.clip(u_pos / self.u_pos_max, 0.0, 1.0).astype(np.float32)
         u_vel_norm = np.clip(u_vel / self.u_vel_max, 0.0, 1.0).astype(np.float32)

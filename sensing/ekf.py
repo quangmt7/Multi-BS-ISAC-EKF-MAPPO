@@ -237,6 +237,7 @@ class EKF:
                                 updated_covariance[2][2]
         self.u_vel[target_id] = updated_covariance[3][3] + updated_covariance[4][4] + \
                                 updated_covariance[5][5]
+        #print(len(measurements))
 
     def get_uncer(self):
         """

@@ -3,7 +3,7 @@ system_parameters:
   # ----------------------------------------------------------------------------
   # 1. Quy mô hệ thống (Network Entities & Sets)
   # ----------------------------------------------------------------------------
-  num_bs: 10                           # Số trạm BS
+  num_bs: 6                           # Số trạm BS
   num_embb: 5                          # Số slice eMBB
   num_urllc: 5                         # Số slice URLLC
   num_ue_1embb: 5                      # Số UE trong mỗi slice eMBB
@@ -17,7 +17,7 @@ system_parameters:
   # SCS = 30 kHz (Numerology mu = 1), 1 PRB = 12 subcarriers * 30 kHz = 360 kHz
   # ----------------------------------------------------------------------------
   bwp: [1,2]                           # BWP được dùng
-  nPrb: [51,51]                        # Số PRB của từng BWP
+  nPrb: [25,12]                        # Số PRB của từng BWP
   pEach: [5,5]                         # Công suất cố định mỗi PRB (mW); PHY đổi sang W
   cost_gb: 2                           # Hệ số eta trong công thức chi phí guard band ceil(eta * |mu_w - mu_w'|), cùng nguồn BWP
   urllc_packet_size_bits: 256          # Kích thước gói URLLC (bit)
@@ -68,7 +68,7 @@ system_parameters:
     beam_pattern_q: 2.0                # q > 0: Tham số điều khiển độ suy giảm búp sóng khi lệch hướng 
 
     # --- Can nhiễu C2S và IBI ---
-    c2s_leakage_eta0: 1.0e-5           # eta_0: Coupling công suất C2S còn dư sau cách ly/triệt nhiễu (-50 dB); giả định mô phỏng
+    c2s_leakage_eta0: 1.0e-10          # eta_0: Coupling công suất C2S còn dư sau cách ly/triệt nhiễu (-50 dB); giả định mô phỏng
     c2s_leakage_alpha: 1.0             # alpha: Hệ số suy giảm leakage theo khoảng cách PRB
     ibi_coupling_eta: 1.0e-5           # eta_IBI: Hệ số ghép nối công suất nhiễu liên trạm BS 
 
@@ -103,9 +103,9 @@ system_parameters:
   # 7. Không gian kịch bản 3D (Simulation Scenario Geography)
   # ----------------------------------------------------------------------------
   scenario:
-    area_size_x_m: 1000.0              # Kích thước vùng mô phỏng trục X (m)
-    area_size_y_m: 1000.0              # Kích thước vùng mô phỏng trục Y (m)
-    area_size_z_m: 500.0               # Giới hạn độ cao trục Z (m)
+    area_size_x_m: 500.0              # Kích thước vùng mô phỏng trục X (m)
+    area_size_y_m: 500.0              # Kích thước vùng mô phỏng trục Y (m)
+    area_size_z_m: 100.0               # Giới hạn độ cao trục Z (m)
     bs_height_m: 25.0                  # Độ cao đặt antenna trạm BS: 25.0 m
     ue_height_m: 1.5                   # Độ cao thiết bị người dùng UE: 1.5 m
     target_height_min_m: 10.0          # Độ cao bay tối thiểu của target: 10.0 m

@@ -27,9 +27,9 @@ ekf_parameters:
   # 4. Tham số sai số đo đạc phụ thuộc SINR 
   
   measurement_noise:
-    sigma_range_0: 1.0                 # Sai số khoảng cách tham chiếu sigma_{d,0} = 1.0 m
-    sigma_azimuth_0_rad: 0.0174533     # Sai số góc phương vị tham chiếu sigma_{theta,0} ≈ 1.0 độ (0.01745 rad)
-    sigma_elevation_0_rad: 0.0174533   # Sai số góc cao tham chiếu sigma_{phi,0} ≈ 1.0 độ (0.01745 rad)
+    sigma_range_0: 5.0                 # Sai số khoảng cách tham chiếu sigma_{d,0} = 1.0 m
+    sigma_azimuth_0_rad: 0.01745     # Sai số góc phương vị tham chiếu sigma_{theta,0} ≈ 1.0 độ (0.01745 rad)
+    sigma_elevation_0_rad: 0.01745   # Sai số góc cao tham chiếu sigma_{phi,0} ≈ 1.0 độ (0.01745 rad)
 
     # SINR tham chiếu Gamma_0 
     gamma_0_db: 10.0                   # Gamma_0 = 10.0 dB
@@ -55,8 +55,8 @@ ekf_parameters:
   # 6. Ngưỡng bất định ước lượng trạng thái (Uncertainty Limits)
 
   uncertainty_limits:
-    u_pos_max: 50.0                    # U_m^{pos,max} = 50.0 m^2 (Ngưỡng bất định vị trí tối đa)
-    u_vel_max: 50.0                    # U_m^{vel,max} = 50.0 m^2/s^2 (Ngưỡng bất định vận tốc tối đa)
+    u_pos_max: 25.0                    # U_m^{pos,max} = 50.0 m^2 (Ngưỡng bất định vị trí tối đa)
+    u_vel_max: 25.0                    # U_m^{vel,max} = 50.0 m^2/s^2 (Ngưỡng bất định vận tốc tối đa)
 
   # ----------------------------------------------------------------------------
   # 7. Hợp nhất đo đạc Multi-BS EKF (Batch Matrix Measurement Fusion)

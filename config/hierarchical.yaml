@@ -4,8 +4,8 @@ hierarchical_parameters:
   # ============================================================================
   timescale:
     subframes_per_frame: 10            # F = 10 subframes trong 1 Frame (SAC ra quyết định mỗi 10 ms)
-    total_episodes: 12000               # Tổng số episode huấn luyện hierarchical
-    episode_length: 10                # Số subframe trong 1 episode (50 subframes = 5 frames)
+    total_episodes: 7000               # Tổng số episode huấn luyện hierarchical
+    episode_length: 100                # Số subframe trong 1 episode (50 subframes = 5 frames)
     save_interval: 1000                   # 100 episode × 50 bước = 5000 frame giữa các checkpoint
     log_interval: 1                    # Ghi log sau mỗi 1 episode
     seed: 42                           # Random seed cố định để tái lập kết quả
@@ -21,12 +21,12 @@ hierarchical_parameters:
     gamma: 0.99                        # Hệ số chiết khấu cấp Frame
     tau: 0.005                         # Hệ số Soft-update Polyak cho Target Critic
     init_alpha: 0.2                    # Giá trị khởi tạo của alpha (khám phá)
-    batch_size: 128                     # Kích thước batch update SAC
+    batch_size: 64                     # Kích thước batch update SAC
     policy_delay: 2                    # Cập nhật Actor sau mỗi 2 lần cập nhật Critic
     replay_capacity: 10000             # Kích thước Replay Buffer cấp Frame
-    hidden_dims: [512, 512]            # Lớp ẩn của Actor và 2 Critic
+    hidden_dims: [128, 128]            # Lớp ẩn của Actor và 2 Critic
     grad_clip: 5.0                     # Ngưỡng cắt gradient
-    warmup_steps: 2000                 # Số frame trong buffer trước khi bắt đầu update (1 frame = 10 subframe)
+    warmup_steps: 200                 # Số frame trong buffer trước khi bắt đầu update (1 frame = 10 subframe)
 
   # ============================================================================
   # 3. Siêu tham số DQN (Subframe Level - Phân bổ rời rạc PRB)
