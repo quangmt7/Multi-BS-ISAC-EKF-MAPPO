@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import codecs
 import json
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -85,7 +87,7 @@ class ResultArtifacts:
             )
         return self.render(self.metrics_path)
 
-    def render(self, metrics_path: str | Path) -> list[Path]:
+    def render(self, metrics_path: str | Path, *, records=None) -> list[Path]:
         """Plot each recorded metric in its own single-axis figure.
 
         Argument:
@@ -95,7 +97,8 @@ class ResultArtifacts:
             (figure_paths) (list[Path]): Written PNG figure paths.
         """
 
-        records = self._read_metrics(Path(metrics_path))
+        if records is None:
+            records = self._read_metrics(Path(metrics_path))
         self.figures_dir.mkdir(parents=True, exist_ok=True)
         output_paths: list[Path] = []
 
@@ -150,34 +153,52 @@ class ResultArtifacts:
         return output_paths
 
     @staticmethod
-    def _read_metrics(path: Path) -> list[dict[str, Any]]:
-        """Read episode records while reporting malformed lines precisely.
+    def _read_metrics(path: Path, *, strict=False, through_episode=None) -> list[dict[str, Any]]:
+        """Read valid rows for figures, or require intact rows for resuming.
 
         Argument:
             (path) (Path): JSON Lines metrics path.
+            (strict): Fail on malformed records instead of warning.
+            (through_episode): Stop at this checkpoint, ignoring any later writes.
 
         Return:
             (records) (list[dict[str, Any]]): Episode metric mappings.
         """
 
         records: list[dict[str, Any]] = []
-        with path.open("r", encoding="utf-8") as stream:
+        with path.open("rb") as source:
+            prefix = source.read(2)
+        encoding = "utf-16" if prefix in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE) else "utf-8-sig"
+        invalid_lines = []
+        with path.open("r", encoding=encoding, errors="surrogateescape") as stream:
             for line_number, line in enumerate(stream, start=1):
                 if not line.strip():
                     continue
                 try:
+                    if not line.isascii():
+                        line.encode("utf-8")
                     record = json.loads(line)
-                except json.JSONDecodeError as exc:
-                    raise ValueError(f"Invalid JSON at {path}:{line_number}") from exc
-                if (
-                    not isinstance(record, dict)
-                    or isinstance(record.get("episode"), bool)
-                    or not isinstance(record.get("episode"), int)
-                ):
-                    raise ValueError(f"Invalid episode record at {path}:{line_number}")
+                    episode = record.get("episode") if isinstance(record, dict) else None
+                    if isinstance(episode, bool) or not isinstance(episode, int) or episode < 0:
+                        raise ValueError("Expected a non-negative integer episode")
+                except ValueError as exc:
+                    if strict:
+                        raise ValueError(f"Invalid metrics at {path}:{line_number}: {exc}") from exc
+                    invalid_lines.append(line_number)
+                    continue
+                if through_episode is not None and episode > through_episode:
+                    break
                 records.append(record)
+                if episode == through_episode:
+                    break
+        if invalid_lines:
+            warnings.warn(
+                f"{path}: skipped {len(invalid_lines)} invalid metrics lines "
+                f"(first at line {invalid_lines[0]}). Figures use valid records only.",
+                RuntimeWarning,
+            )
         if not records:
-            raise ValueError(f"No episode metrics found in {path}")
+            raise ValueError(f"No valid episode metrics found in {path}")
         return records
 
     @staticmethod

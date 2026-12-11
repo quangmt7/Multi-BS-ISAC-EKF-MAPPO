@@ -17,7 +17,8 @@ system_parameters:
   # SCS = 30 kHz (Numerology mu = 1), 1 PRB = 12 subcarriers * 30 kHz = 360 kHz
   # ----------------------------------------------------------------------------
   bwp: [1,2]                           # BWP được dùng
-  nPrb: [25,12]                        # Số PRB của từng BWP
+  nPrb: [25, 12]                       # PRB theo BWP khi chạy CPU
+  nPrb_gpu: [51, 25]                   # PRB theo BWP khi chạy CUDA
   pEach: [5,5]                         # Công suất cố định mỗi PRB (mW); PHY đổi sang W
   cost_gb: 2                           # Hệ số eta trong công thức chi phí guard band ceil(eta * |mu_w - mu_w'|), cùng nguồn BWP
   urllc_packet_size_bits: 256          # Kích thước gói URLLC (bit)

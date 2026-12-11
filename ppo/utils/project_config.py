@@ -121,6 +121,16 @@ class ProjectConfig:
                 raise ValueError(f"Duplicate top-level config section(s): {names}")
             merged.update(document)
 
+        system = merged.get("system_parameters")
+        if isinstance(system, dict) and "nPrb_gpu" in system:
+            import torch
+
+            gpu_prbs = system.pop("nPrb_gpu")
+            section = merged.get(f"{mode}_parameters", {})
+            schedule = section.get("training", section.get("timescale")) if isinstance(section, dict) else None
+            if isinstance(schedule, dict) and schedule.get("device") == "cuda" and torch.cuda.is_available():
+                system["nPrb"] = gpu_prbs
+
         project_config = cls(merged, mode=mode)
         project_config.validate()
         return project_config

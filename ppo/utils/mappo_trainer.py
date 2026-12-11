@@ -168,6 +168,8 @@ class MAPPOTrainer:
                     "Checkpoint episode exceeds mappo_parameters.training.total_episodes"
                 )
 
+            if step_budget is not None and global_step == step_budget:
+                return []
             file_mode = checkpoint_manager.prepare_metrics(metrics_path, start_episode)
             history: list[dict[str, Any]] = []
             buffer = self.buffer_factory()
@@ -287,9 +289,9 @@ class MAPPOTrainer:
                             global_step,
                         )
 
-            figure_paths = artifacts.render(metrics_path)
+            figure_paths = artifacts.render(metrics_path, records=history if self.resume_from is None else None)
             print(f"figures saved to {artifacts.figures_dir} ({len(figure_paths)} PNG files)")
-            if callable(getattr(self.env, "plot_sensing_resource_usage", None)):
+            if history and callable(getattr(self.env, "plot_sensing_resource_usage", None)):
                 try:
                     self._call_plot_sensing_resource_usage(artifacts.figures_dir)
                 except Exception as exc:

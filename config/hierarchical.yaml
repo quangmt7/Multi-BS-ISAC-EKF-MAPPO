@@ -4,9 +4,9 @@ hierarchical_parameters:
   # ============================================================================
   timescale:
     subframes_per_frame: 10            # F = 10 subframes trong 1 Frame (SAC ra quyết định mỗi 10 ms)
-    total_episodes: 5000               # Tổng số episode huấn luyện hierarchical
-    episode_length: 100                # Số subframe trong 1 episode (50 subframes = 5 frames)
-    save_interval: 1000                   # 100 episode × 50 bước = 5000 frame giữa các checkpoint
+    total_episodes: 10000               # Tổng số episode huấn luyện hierarchical
+    episode_length: 100                # Số subframe trong 1 episode (100 subframes = 10 frames)
+    save_interval: 1000                   # 1000 episode × 100 bước = 10000 frame giữa các checkpoint
     log_interval: 1                    # Ghi log sau mỗi 1 episode
     seed: 42                           # Random seed cố định để tái lập kết quả
     device: "cuda"                     # "cuda" hoặc "cpu"

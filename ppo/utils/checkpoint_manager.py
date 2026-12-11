@@ -312,11 +312,12 @@ class CheckpointManager:
             return dqn_device
         return torch.device("cpu")
 
-    def load(self, path: str | Path) -> tuple[int, int]:
+    def load(self, path: str | Path, *, policy_only: bool = False) -> tuple[int, int]:
         """Restore a compatible checkpoint.
 
         Argument:
             (path) (str | Path): Existing checkpoint path.
+            (policy_only): Restore inference networks without optimizer, replay, or RNG state.
 
         Return:
             (progress) (tuple[int, int]): Next episode index and global step.
@@ -330,7 +331,7 @@ class CheckpointManager:
         if not path.is_file():
             raise FileNotFoundError(f"Checkpoint does not exist: {path}")
 
-        device = self._resolve_load_device()
+        device = "cpu" if policy_only else self._resolve_load_device()
         checkpoint = torch.load(path, map_location=device, weights_only=False)
         if not isinstance(checkpoint, Mapping):
             raise ValueError("Checkpoint root must be a mapping")
@@ -341,12 +342,6 @@ class CheckpointManager:
         agent = self.ppo_agent if self.mode == "mappo" else self.dqn_agent
         if checkpoint.get("single_bwp") != bool(agent.single_bwp):
             raise ValueError("Checkpoint BWP mode differs from the current trainer")
-        expected_single = bool((self.ppo_agent if self.mode == "mappo" else self.dqn_agent).single_bwp)
-        if (checkpoint.get("format_version") != 2 or checkpoint.get("mode") != self.mode
-                or checkpoint.get("feature_schema") != "qos-sinr-cost-scheduler-v1"
-                or checkpoint.get("single_bwp") != expected_single):
-            raise ValueError("Checkpoint state/action schema or BWP mode is incompatible")
-
         common_required = (
             "episode",
             "global_step",
@@ -405,12 +400,21 @@ class CheckpointManager:
         if self.mode == "mappo":
             self.ppo_agent.actornetwork.load_state_dict(checkpoint["actor"])
             self.ppo_agent.criticnetwork.load_state_dict(checkpoint["critic"])
+            if policy_only:
+                self.ppo_agent.actornetwork.eval()
+                self.ppo_agent.criticnetwork.eval()
+                return raw_episode + 1, raw_global_step
             self.ppo_agent.actor_optimizer.load_state_dict(checkpoint["actor_optimizer"])
             self.ppo_agent.critic_optimizer.load_state_dict(checkpoint["critic_optimizer"])
         else:
             self._load_state_dict_attr(
                 self.sac_agent, ("actor",), checkpoint["sac_actor"], "SAC actor"
             )
+            if policy_only:
+                self.dqn_agent.q_net.load_state_dict(checkpoint["dqn_q_net"])
+                self.sac_agent.actor.eval()
+                self.dqn_agent.q_net.eval()
+                return raw_episode + 1, raw_global_step
             self._load_state_dict_attr(
                 self.sac_agent,
                 ("critic_1",),
@@ -533,36 +537,15 @@ class CheckpointManager:
         if not path.exists():
             return "a"
 
-        retained: list[str] = []
-        with path.open("r", encoding="utf-8") as stream:
-            for line_number, line in enumerate(stream, start=1):
-                if not line.strip():
-                    continue
-                try:
-                    record = json.loads(line)
-                except json.JSONDecodeError as exc:
-                    raise ValueError(
-                        f"Invalid metrics JSON at line {line_number}: {path}"
-                    ) from exc
-                episode = record.get("episode")
-                if isinstance(episode, bool) or not isinstance(episode, int):
-                    raise ValueError(
-                        f"Invalid episode field at metrics line {line_number}: {path}"
-                    )
-                if episode <= next_episode:
-                    retained.append(json.dumps(record, ensure_ascii=False))
+        from ppo.utils.result_artifacts import ResultArtifacts
 
+        retained = ResultArtifacts._read_metrics(path, strict=True, through_episode=next_episode)
         temporary_path = path.with_suffix(path.suffix + ".tmp")
         try:
             with temporary_path.open("w", encoding="utf-8") as stream:
-                for line in retained:
-                    stream.write(line + "\n")
+                for record in retained:
+                    stream.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
             os.replace(temporary_path, path)
         finally:
-            #try:
-            #    temporary_path.unlink(
-            #        missing_ok=True
-            #    )
-            #except PermissionError:
-                pass
+            temporary_path.unlink(missing_ok=True)
         return "a"

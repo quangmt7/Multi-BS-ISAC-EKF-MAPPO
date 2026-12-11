@@ -1,5 +1,7 @@
 """Train and evaluate the three allocation methods on paired scenario seeds."""
 
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 import argparse
 import copy
@@ -12,6 +14,8 @@ from ppo.agents.allocation import sac_ratios
 from ppo.envs.PPOenv import PPOISACEnv
 from ppo.envs.HIERenv import HierISACEnv
 from ppo.utils.project_config import ProjectConfig
+from ppo.utils.checkpoint_manager import CheckpointManager
+from ppo.utils.result_artifacts import ResultArtifacts
 from ppo.utils.mappo_trainer import MAPPOTrainer
 from ppo.utils.hier_trainer import HierarchicalISACTrainer
 from benchmark.tracking_benchmark import TrackingReference
@@ -170,7 +174,96 @@ def summarize(records):
     return summary
 
 
-def run_comparison(config, *, episodes, steps, seeds, eval_seeds, output_dir):
+def _latest_checkpoint(run_dir, method):
+    directory = run_dir / "checkpoints" / method
+    files = directory.glob("episode_*.pt")
+    return max(
+        (path for path in files if path.stem[8:].isdigit()),
+        key=lambda path: int(path.stem[8:]),
+        default=None,
+    )
+
+
+def _train_method(cfg, method, run_dir, resume):
+    checkpoint = _latest_checkpoint(run_dir, method) if resume else None
+    metrics = ResultArtifacts(run_dir, method).metrics_path
+    if resume and checkpoint is None and metrics.exists():
+        # An interruption before the first checkpoint requires a fresh run.
+        backup = metrics.with_suffix(".interrupted.jsonl")
+        index = 1
+        while backup.exists():
+            backup = metrics.with_suffix(f".interrupted-{index}.jsonl")
+            index += 1
+        metrics.rename(backup)
+        print(f"{method}: no checkpoint, restarting. Previous log: {backup}", flush=True)
+    print(f"{method}: starting from {checkpoint or 'scratch'}", flush=True)
+    if method == "mappo":
+        trainer = MAPPOTrainer(cfg, output_dir=run_dir, resume_from=checkpoint)
+    else:
+        trainer = HierarchicalISACTrainer(
+            cfg, output_dir=run_dir, resume_from=checkpoint,
+            single_bwp_mode=method.endswith("single_bwp"),
+        )
+    trainer.run()
+
+
+def _load_policy(cfg, method, run_dir, seed):
+    checkpoint = _latest_checkpoint(run_dir, method)
+    if checkpoint is None:
+        raise FileNotFoundError(f"No checkpoint for {method} in {run_dir}")
+    single = method.endswith("single_bwp")
+    if method == "mappo":
+        trainer = MAPPOTrainer(cfg, output_dir=run_dir)
+        env = PPOISACEnv(cfg)
+        dims = trainer.contract.observation_dimensions(*env.reset(seed=seed))
+        trainer._create_missing_agent_components(*dims)
+        agents = trainer.agent
+        manager = CheckpointManager(cfg, ppo_agent=agents)
+    else:
+        trainer = HierarchicalISACTrainer(cfg, output_dir=run_dir, single_bwp_mode=single)
+        env = HierISACEnv(cfg, bwp_mode=not single)
+        local_dim, _ = trainer.contract.observation_dimensions(*env.reset(seed=seed))
+        trainer._create_missing_agent_components(env.sac_state_dim, local_dim)
+        agents = (trainer.sac_agent, trainer.dqn_agent)
+        manager = CheckpointManager(cfg, sac_agent=agents[0], dqn_agent=agents[1])
+
+    episodes_done, steps_done = manager.load(checkpoint, policy_only=True)
+    budget = cfg["mappo_parameters"]["training"]["total_steps"]
+    if steps_done != budget:
+        raise ValueError(f"{checkpoint}: {steps_done}/{budget} steps. Resume training first.")
+    if method == "mappo":
+        trainer.contract.finite_agent_parameters(agents)
+    else:
+        trainer.contract.finite_hier_parameters(*agents)
+    return agents, episodes_done, steps_done
+
+
+def _training_updates(method, run_dir, episodes_done):
+    path = ResultArtifacts(run_dir, method).metrics_path
+    if not path.is_file():
+        return None
+    try:
+        history = ResultArtifacts._read_metrics(path, strict=True)
+    except ValueError as exc:
+        print(f"Update counts unavailable: {exc}")
+        return None
+    if len(history) != episodes_done or any(
+        row["episode"] != i for i, row in enumerate(history, 1)
+    ):
+        return None
+    if method == "mappo":
+        return {"ppo_rollout_updates": sum("policy_loss" in row for row in history)}
+    return dict(
+        sac_actor=sum(row["episode_sac_actor_updates"] for row in history),
+        sac_critic=history[-1]["sac_updates"],
+        dqn=history[-1]["dqn_updates"],
+    )
+
+
+def run_comparison(config, *, episodes, steps, seeds, eval_seeds, output_dir,
+                   parallel=False, resume=False, eval_only=False):
+    if resume and eval_only:
+        raise ValueError("Choose either resume or evaluation only")
     if (
         not seeds
         or not eval_seeds
@@ -187,12 +280,11 @@ def run_comparison(config, *, episodes, steps, seeds, eval_seeds, output_dir):
         raise ValueError("Seeds must be integers in [0,2**32)")
     if episodes <= 0 or steps <= 0:
         raise ValueError("episodes and steps must be positive")
-    output = Path(output_dir)
-    if output.exists() and any(output.iterdir()):
+    output = Path(output_dir).resolve()
+    if not (resume or eval_only) and output.exists() and any(output.iterdir()):
         raise FileExistsError(
             "Comparison output directory is not empty; choose a new directory"
         )
-    output.mkdir(parents=True, exist_ok=True)
     base = copy.deepcopy(config)
     base["comparison_seeds"] = dict(training=list(seeds), evaluation=list(eval_seeds))
     base["system_parameters"]["simulation"]["num_slots_per_episode"] = steps
@@ -200,70 +292,62 @@ def run_comparison(config, *, episodes, steps, seeds, eval_seeds, output_dir):
         total_episodes=episodes, episode_length=steps, total_steps=episodes * steps
     )
     hier = base["hierarchical_parameters"]
-    hier.get("training", hier["timescale"]).update(
+    schedule = hier.get("training", hier["timescale"])
+    schedule.update(
         total_episodes=episodes, episode_length=steps, total_steps=episodes * steps
     )
+    if parallel and not (resume or eval_only):
+        base["mappo_parameters"]["training"]["save_interval"] = schedule["save_interval"]
+    plan = output / "training_config.json"
+    if resume or eval_only:
+        if not plan.is_file():
+            raise FileNotFoundError(f"Missing comparison configuration: {plan}")
+        saved = json.loads(plan.read_text(encoding="utf-8"))
+        if CheckpointManager._learning_config(saved) != CheckpointManager._learning_config(base):
+            raise ValueError("Comparison settings differ from the original run")
+    else:
+        output.mkdir(parents=True, exist_ok=True)
+        with plan.open("x", encoding="utf-8") as stream:
+            json.dump(base, stream, indent=2, allow_nan=False)
+
     records = []
     for seed in seeds:
-        for method in METHODS:
-            cfg = copy.deepcopy(base)
-            cfg["mappo_parameters"]["training"]["seed"] = seed
-            cfg["hierarchical_parameters"].get(
-                "training", cfg["hierarchical_parameters"]["timescale"]
-            )["seed"] = seed
-            run_dir = output / f"seed_{seed}" / method
-            if method == "mappo":
-                trainer = MAPPOTrainer(cfg, output_dir=run_dir)
-                training_history = trainer.run()
-                agents = trainer.agent
-                updates = {
-                    "ppo_rollout_updates": sum(
-                        "policy_loss" in ep for ep in training_history
-                    )
-                }
-            else:
-                trainer = HierarchicalISACTrainer(
-                    cfg,
-                    output_dir=run_dir,
-                    single_bwp_mode=method.endswith("single_bwp"),
-                )
-                training_history = trainer.run()
-                agents = (trainer.sac_agent, trainer.dqn_agent)
-                updates = dict(
-                    sac_actor=sum(
-                        ep["episode_sac_actor_updates"] for ep in training_history
-                    ),
-                    sac_critic=trainer.sac_agent.update_step,
-                    dqn=trainer.dqn_agent.update_step,
-                )
+        cfg = copy.deepcopy(base)
+        cfg["mappo_parameters"]["training"]["seed"] = seed
+        hier = cfg["hierarchical_parameters"]
+        hier.get("training", hier["timescale"])["seed"] = seed
+        runs = [(method, output / f"seed_{seed}" / method) for method in METHODS]
+        if parallel and not eval_only:
+            # Spawn keeps CUDA contexts and each trainer's RNG state independent.
+            with ProcessPoolExecutor(max_workers=len(METHODS), mp_context=get_context("spawn")) as pool:
+                jobs = [pool.submit(_train_method, cfg, method, path, resume)
+                        for method, path in runs]
+                for job in jobs:
+                    job.result()
+        elif not eval_only:
+            for method, path in runs:
+                _train_method(cfg, method, path, resume)
+
+        for method, run_dir in runs:
+            agents, episodes_done, steps_done = _load_policy(cfg, method, run_dir, seed)
+            updates = _training_updates(method, run_dir, episodes_done)
             for row in evaluate(cfg, method, agents, eval_seeds, steps):
-                records.append(
-                    dict(
-                        row,
-                        method=method,
-                        train_seed=seed,
-                        training_steps=training_history[-1]["global_step"],
-                        training_updates=updates,
-                    )
-                )
+                records.append(dict(
+                    row, method=method, train_seed=seed,
+                    training_steps=steps_done, training_updates=updates,
+                ))
+            del agents
     summary = summarize(records)
     root = Path(__file__).resolve().parents[1]
-    revision = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    dirty = bool(
-        subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    )
+    try:
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=root, text=True, stderr=subprocess.PIPE
+        ).strip()
+        dirty = bool(subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=root, text=True, stderr=subprocess.PIPE
+        ).strip())
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        revision, dirty = None, None
     result = dict(
         config=base,
         commit=revision,
@@ -277,10 +361,13 @@ def run_comparison(config, *, episodes, steps, seeds, eval_seeds, output_dir):
         metrics_note="Step means over observed episode duration; interpret with terminal_failure and episode_length",
         reference="Conditional covariance recursion per allocation policy; not a common optimal policy",
     )
-    (output / "comparison.json").write_text(
+    result_path = output / "comparison.json"
+    temporary = result_path.with_suffix(".json.tmp")
+    temporary.write_text(
         json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False),
         encoding="utf-8",
     )
+    temporary.replace(result_path)
     render_summary(summary, output)
     return result
 
@@ -318,20 +405,49 @@ def main(argv=None):
         description="Train and evaluate MAPPO, hierarchical multi/single BWP"
     )
     parser.add_argument("--config-dir", type=Path, default=root / "config")
-    parser.add_argument("--episodes", type=int, default=1)
-    parser.add_argument("--episode-length", type=int, default=100)
-    parser.add_argument("--seeds", type=int, nargs="+", default=[42])
-    parser.add_argument("--eval-seeds", type=int, nargs="+", default=[1042, 1043])
+    parser.add_argument("--parallel", action="store_true",
+                        help="Train the three methods concurrently, then evaluate checkpoints")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--resume", action="store_true", help="Continue the comparison in --output-dir")
+    mode.add_argument("--eval-only", action="store_true", help="Evaluate completed comparison checkpoints")
+    parser.add_argument("--episodes", type=int,
+                        help="Budget in episodes (parallel: hierarchical config, serial: 1)")
+    parser.add_argument("--episode-length", type=int)
+    parser.add_argument("--seeds", type=int, nargs="+")
+    parser.add_argument("--eval-seeds", type=int, nargs="+")
     parser.add_argument(
         "--output-dir", type=Path, default=root / "results" / "comparison"
     )
     args = parser.parse_args(argv)
-    config = ProjectConfig.from_directory(args.config_dir, mode="hierarchical").data
+    if args.resume or args.eval_only:
+        plan = args.output_dir / "training_config.json"
+        if not plan.is_file():
+            parser.error(f"Expected a comparison run containing {plan}")
+        config = json.loads(plan.read_text(encoding="utf-8"))
+        seeds = config["comparison_seeds"]["training"]
+        eval_seeds = config["comparison_seeds"]["evaluation"]
+    else:
+        config = ProjectConfig.from_directory(args.config_dir, mode="hierarchical").data
+        seeds, eval_seeds = [42], [1042, 1043]
+    hier = config["hierarchical_parameters"]
+    schedule = hier.get("training", hier["timescale"])
+    episodes = args.episodes
+    if episodes is None:
+        episodes = schedule["total_episodes"] if args.parallel or args.resume or args.eval_only else 1
+    device = "cuda" if schedule["device"] == "cuda" and torch.cuda.is_available() else "cpu"
+    print(f"Device: {device}, PRBs: {config['system_parameters']['nPrb']}, episodes: {episodes}", flush=True)
     run_comparison(
         config,
-        episodes=args.episodes,
-        steps=args.episode_length,
-        seeds=args.seeds,
-        eval_seeds=args.eval_seeds,
+        episodes=episodes,
+        steps=schedule["episode_length"] if args.episode_length is None else args.episode_length,
+        seeds=seeds if args.seeds is None else args.seeds,
+        eval_seeds=eval_seeds if args.eval_seeds is None else args.eval_seeds,
         output_dir=args.output_dir,
+        parallel=args.parallel,
+        resume=args.resume,
+        eval_only=args.eval_only,
     )
+
+
+if __name__ == "__main__":
+    main()

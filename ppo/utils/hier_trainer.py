@@ -172,6 +172,8 @@ class HierarchicalISACTrainer:
             raise ValueError("Checkpoint exceeds requested physical step budget")
         if step_budget is None and start > episodes:
             raise ValueError("Checkpoint episode exceeds requested total")
+        if step_budget is not None and global_step == step_budget:
+            return []
         artifacts = ResultArtifacts(self.output_dir, run_name=self.model_name)
         metrics_path = artifacts.prepare_metrics(resume=self.resume_from is not None)
         mode = manager.prepare_metrics(metrics_path, start)
@@ -329,7 +331,7 @@ class HierarchicalISACTrainer:
                         episode,
                         global_step,
                     )
-        artifacts.render(metrics_path)
+        artifacts.render(metrics_path, records=history if self.resume_from is None else None)
         return history
 
     @staticmethod
