@@ -99,10 +99,31 @@ class MAPPOAgent:
                     obs[indices], actions[indices], single_bwp=self.single_bwp
                 )
                 if not torch.isfinite(logp).all():
-                    raise FloatingPointError("logp contains NaN/Inf")
-                if not torch.isfinite(old_logp[indices]).all():
-                    raise FloatingPointError("old_logp contains NaN/Inf")
+                    raise ValueError(
+                        "logp contains NaN/Inf"
+                    )
+
+                if not torch.isfinite(
+                    old_logp[indices]
+                ).all():
+                    raise ValueError(
+                        "old_logp contains NaN/Inf"
+                    )
                 ratio = (logp - old_logp[indices]).exp()
+
+                if not torch.isfinite(ratio).all():
+
+                    print(
+                        "ratio bad",
+                        torch.min(logp),
+                        torch.max(logp),
+                        torch.min(old_logp),
+                        torch.max(old_logp)
+                    )
+
+                    raise ValueError(
+                        "ratio contains NaN/Inf"
+                    )
                 surrogate = torch.minimum(
                     ratio * advantages[indices],
                     ratio.clamp(
