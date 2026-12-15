@@ -155,6 +155,9 @@ class TrackingBenchmarkRunner:
                         **reference.update(self.env),
                         "comm_rate_mean_mbps": info["comm_rate_mean_mbps"],
                         "sensing_success_prob": info["sensing_success_prob_mean"],
+                        "energy_cost": info["energy_cost"],
+                        "switch_cost": info["switch_cost"],
+                        "guardband_cost": info["guardband_cost"],
                     }
                 )
                 if terminated or truncated:
@@ -222,6 +225,39 @@ class TrackingBenchmarkRunner:
             fig.savefig(output / f"tracking_{kind}_uncertainty.png", dpi=160)
             plt.close(fig)
 
+        cost_metrics = (
+            ("energy_cost", "Mean energy cost", "tracking_energy_cost.png"),
+            ("switch_cost", "Mean switching cost", "tracking_switch_cost.png"),
+            ("guardband_cost", "Mean guardband cost", "tracking_guardband_cost.png"),
+        )
+
+        steps = np.asarray(results["slots"])
+        frame_size = int(
+            self.config["system_parameters"]["simulation"]["num_subframes_per_frame"]
+        )
+
+        for key, label, filename in cost_metrics:
+            values = np.asarray(results[key])
+
+            # Mean cost over subframes in each physical frame
+            n_frames = len(values) / frame_size
+            frame_cost = values[:n_frames * frame_size].reshape(
+                n_frames, frame_size
+            ).mean(axis=1)
+
+            frame_ids = np.arange(1, n_frames + 1)
+            keep = frame_ids % interval_frames == 0
+
+            fig, ax = plt.subplots(figsize=(10, 5))
+            ax.plot(frame_ids[keep], frame_cost[keep], marker="o", label=label)
+            ax.set(
+                xlabel="Physical frame",
+                ylabel=label,
+            )
+            ax.legend()
+            fig.tight_layout()
+            fig.savefig(output / filename, dpi=160)
+            plt.close(fig)
 
 def main(argv=None):
     root = Path(__file__).resolve().parents[1]

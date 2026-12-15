@@ -189,9 +189,7 @@ class Scenario:
             self.num_ue_1urllc
         )
 
-        self.num_sensing_slices = int(
-            sp.get("num_sensing_slices", sp["num_target"])
-        )
+        self.num_sensing_slices = int(sp.get("num_sensing_slices", sp.get("num_target", 0)))
 
         self.K = (
             self.num_embb_slices * self.num_ue_1embb
@@ -484,7 +482,8 @@ class Scenario:
                     self.area_x * 0.8,
                     self.area_y * 0.8,
                     self.bs_h
-                ]
+                ],
+                [self.area_x * 0.5, self.area_y * 0.8, self.bs_h]
             ]
 
         else:
@@ -565,35 +564,12 @@ class Scenario:
                 # Find valid initial position
                 for attempt in range(10000):
 
-                    if self.mobility_scenario == "stable":
-
-                        distance = self.rng.uniform(
-                            500.0,500.0
-                        )
-
-                        theta = self.rng.uniform(
-                            0.0, 2.0 * np.pi
-                        )
-
-                        x = (
-                            serving_bs_pos[0]
-                            + distance * np.cos(theta)
-                        )
-
-                        y = (
-                            serving_bs_pos[1]
-                            + distance * np.sin(theta)
-                        )
-
-                    else:
-
-                        x = self.rng.uniform(
-                            0.0, self.area_x
-                        )
-
-                        y = self.rng.uniform(
-                            0.0, self.area_y
-                        )
+                    #if self.mobility_scenario == "stable":
+                    x = self.rng.uniform(0.0, self.area_x)
+                    y = self.rng.uniform(0.0, self.area_y)
+                    #else:
+                    #    x = self.rng.uniform(0.0, self.area_x)
+                    #    y = self.rng.uniform(0.0, self.area_y)
 
                     # Check area boundaries
                     if not (
@@ -609,14 +585,11 @@ class Scenario:
                         bs_positions[:, :2] - candidate,
                         axis=1
                     )
-
                     if np.all(
                         distances >= self.ue_min_dist_bs
                     ):
                         break
-
                 else:
-
                     raise RuntimeError(
                         "Unable to initialize UE. "
                         "Check area dimensions and "

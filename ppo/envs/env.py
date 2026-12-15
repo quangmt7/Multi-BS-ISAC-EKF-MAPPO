@@ -453,6 +453,8 @@ class BaseISACEnv(ABC):
                   np.clip(self.aoi / self.a_max, 0, 1),
                   np.clip(up / self.u_pos_max, 0, 1),
                   np.clip(uv / self.u_vel_max, 0, 1)]
+        self.sinr_comm_min = np.nan_to_num(self.sinr_comm_min, nan=0.0, posinf=0.0, neginf=0.0)
+        self.sinr_sensing_min = np.nan_to_num(self.sinr_sensing_min, nan=0.0, posinf=0.0, neginf=0.0)
         caps = self.budget
         if caps is None:
             caps = np.broadcast_to(np.asarray(self.nPrb)[None,:,None], self.BWP_slice.shape)
@@ -469,7 +471,14 @@ class BaseISACEnv(ABC):
                 self.numBit.ravel() / self.required_bits_urllc,
                 self.bs_positions[b] / self.d_max,
                 [self.current_step / self.max_steps]]))
-        return np.asarray(observations, dtype=np.float32)
+        obs = np.asarray(observations, dtype=np.float32)
+        if not np.isfinite(obs).all():
+            idx = np.where(~np.isfinite(obs))
+            print("BAD OBS", idx)
+            print(obs[idx])
+            raise FloatingPointError("observation contains NaN/Inf")
+
+        return obs
 
     def get_dqn_state(self):
         return self._get_local_observations()

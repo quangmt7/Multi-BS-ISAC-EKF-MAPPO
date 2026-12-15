@@ -98,6 +98,10 @@ class MAPPOAgent:
                 _, logp, entropy = self.actornetwork(
                     obs[indices], actions[indices], single_bwp=self.single_bwp
                 )
+                if not torch.isfinite(logp).all():
+                    raise FloatingPointError("logp contains NaN/Inf")
+                if not torch.isfinite(old_logp[indices]).all():
+                    raise FloatingPointError("old_logp contains NaN/Inf")
                 ratio = (logp - old_logp[indices]).exp()
                 surrogate = torch.minimum(
                     ratio * advantages[indices],
