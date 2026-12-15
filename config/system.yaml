@@ -110,8 +110,8 @@ system_parameters:
     ue_height_m: 1.5                   # Độ cao thiết bị người dùng UE: 1.5 m
     target_height_min_m: 10.0          # Độ cao bay tối thiểu của target: 10.0 m
     target_height_max_m: 50.0          # Độ cao bay tối đa của target: 50.0 m
-    target_velocity_min_mps: 5.0       # Vận tốc tối thiểu của target: 5.0 m/s (~18 km/h)
-    target_velocity_max_mps: 25.0      # Vận tốc tối đa của target: 25.0 m/s (~90 km/h)
+    target_velocity_min_mps: 0.0       # Vận tốc tối thiểu của target: 0.0 m/s 
+    target_velocity_max_mps: 60.0      # Vận tốc tối đa của target: 60.0 m/s 
 
   # ----------------------------------------------------------------------------
   # 8. Thời gian mô phỏng (Time Horizon)
