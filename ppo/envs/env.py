@@ -10,6 +10,7 @@ from sensing.detection import Detection
 from sensing.bs_measurement import BSMeasurement
 from sensing.ekf import EKF
 from ppo.utils.project_config import ProjectConfig
+from ppo.utils.slice_layout import SliceLayout
 
 
 class BaseISACEnv(ABC):
@@ -19,7 +20,7 @@ class BaseISACEnv(ABC):
     [B,sum(nPrb)] in BWP order. 0=idle, 1..M=target, M+1..M+K=global UE.
     Scenario.ues defines the global UE order; padded UEs have no destination.
     pEach is configured in mW; internal power/energy use W/J.
-    BWP_slice, budgets and SAC ratio columns store targets before slices.
+    BWP_slice, budgets and SAC ratio columns store sensing slices before communication slices.
     cost_max, when supplied, contains GLOBAL per-step bounds in the order
     energy, switching, guardband.
     """
@@ -35,10 +36,14 @@ class BaseISACEnv(ABC):
         self.num_bs = sys_config["num_bs"]
         self.num_embb = sys_config["num_embb"]
         self.num_urllc = sys_config["num_urllc"]
-        self.num_slices = self.num_embb + self.num_urllc
+        self.slice_layout = SliceLayout(sys_config)
+        self.num_comm_slices = self.slice_layout.num_communication
+        self.num_sensing_slices = self.slice_layout.num_sensing
+        self.num_slices = self.slice_layout.num_slices
         self.num_ue_1embb = sys_config["num_ue_1embb"]
         self.num_ue_1urllc = sys_config["num_ue_1urllc"]
-        self.num_targets = sys_config["num_target"]
+        self.target_shape = self.slice_layout.target_shape
+        self.num_targets = self.slice_layout.num_targets
         self.num_ue = self.num_embb * self.num_ue_1embb + self.num_urllc * self.num_ue_1urllc
         self.bwp = list(sys_config["bwp"])
         self.nPrb = list(sys_config["nPrb"])
@@ -82,11 +87,9 @@ class BaseISACEnv(ABC):
                self.max_ue_delay, self.p_min_sensing) <= 0:
             raise ValueError("normalization scales and QoS thresholds must be positive")
         penalties = mappo_cfg["penalties"]
-        self.c2 = float(penalties.get("c2_sensing_reliability", 0.))
-        self.c3 = float(penalties.get("c3_pos_uncertainty", 0.))
-        self.c4 = float(penalties.get("c4_vel_uncertainty", 0.))
-        self.c5 = float(penalties.get("c5_sens_freq", 0.))
-        self.aoi_thr = float(penalties.get("aoi_thr", 0.))
+        self.c1_position = penalties["c1_position"]
+        self.c2_velocity = penalties["c2_velocity"]
+        self.c3_sensing = penalties["c3_sensing"]
         self.se_comm_scale = float(np.log2(1 + sys_config["sinr"]["gamma_c_min_linear"]))
         self.se_sens_scale = float(np.log2(1 + sys_config["sinr"]["gamma_s_min_linear"]))
 
@@ -96,15 +99,17 @@ class BaseISACEnv(ABC):
         # CommunicationManager's API aggregates all BSs; call it once per step.
         self.comm_managers = [CommunicationManager(config, b) for b in range(self.num_bs)]
         self.detection_list = [Detection(self.p_fa) for _ in range(self.num_bs)]
-        self.measurement_list = [BSMeasurement(b, ekf_config) for b in range(self.num_bs)]
+        self.measurement_list = [BSMeasurement(b, ekf_config, seed=sys_config["simulation"].get("seed", 42))
+                                 for b in range(self.num_bs)]
         self.ekf_common = EKF(
             ekf_config["state_dim"], ekf_config["measurement_dim"], self.num_targets,
-            ekf_config["dt"], self.scenario.get_process_noise_cov(), ekf_config["initial_covariance"])
+            ekf_config["dt"], self.scenario.get_process_noise_cov(), ekf_config["initial_covariance"],
+            target_shape=self.target_shape)
         self.numBit = np.zeros((self.num_urllc, self.num_ue_1urllc), dtype=float)
         self.URLLC_Latency = np.zeros_like(self.numBit)
         self.eMBB_Thr = np.zeros((self.num_embb, self.num_ue_1embb), dtype=float)
         self.BWP_slice = np.zeros((self.num_bs, len(self.bwp),
-                                   self.num_targets + self.num_slices), dtype=np.int8)
+                                   self.num_slices), dtype=np.int8)
         self.last_BWP_slice = np.zeros_like(self.BWP_slice)
         # Loose upper bounds, all at the same (global, per-step) aggregation level.
         frequency_order = np.argsort(sys_config["fStart"], kind="stable")
@@ -113,7 +118,7 @@ class BaseISACEnv(ABC):
                              for w, v in self.adjacent_bwp_pairs)
         self.cost_max_local = np.array([
             self.p_max * self.dt / self.pa_efficiency,
-            len(self.bwp) * (self.num_slices * self.cost_switch_c + self.num_targets * self.cost_switch_s),
+            len(self.bwp) * (self.num_comm_slices * self.cost_switch_c + self.num_sensing_slices * self.cost_switch_s),
             guard_pair_sum], dtype=float)
         self.cost_max = (self.cost_max_local * self.num_bs if cost_max is None
                          else np.asarray(cost_max, dtype=float).copy())
@@ -133,20 +138,24 @@ class BaseISACEnv(ABC):
         """Reset traffic, resource history, estimator and all per-episode metrics."""
         if seed is not None:
             np.random.seed(seed)
-        self.channel.rng = np.random.default_rng(seed)
+        self.channel.reset(seed)
         self.current_step = 0
+        self.measurement_seed = int(np.random.SeedSequence(seed).generate_state(1)[0])
         data = self.scenario.reset(seed=seed)
+        self.channel.rcs = self.scenario.rcs_sqm.copy()
+        self.channel.Km = self.scenario.Km.copy()
         self.bs_positions = data["bs_positions"]
         self.ue_positions = data["ue_positions"]
-        self.target_states = data["target_states"]
+        self.target_states = data["target_states"].reshape(self.num_targets, 6)
         self.ue_mask = self.scenario.get_ue_mask().astype(bool)
         self.ue_indices = np.argwhere(self.ue_mask)
         self.aoi = np.zeros(self.num_targets, dtype=float)
         self.prob_suc = np.zeros(self.num_targets, dtype=float)
         self.detect_mask = np.zeros((self.num_bs, self.num_targets), dtype=bool)
+        self.last_measurements = [[] for _ in range(self.num_targets)]
         for b, measurement in enumerate(self.measurement_list):
             measurement.update_bs_pos(self.bs_positions[b])
-        self.ekf_common.update_state(self._sample_initial_estimates(self.target_states, seed))
+        self.ekf_common.update_state(self._sample_initial_estimates(self.target_states, seed).reshape(*self.target_shape, 6))
         self.pred_target_states = np.asarray(self.ekf_common.state_list).copy()
         self.last_u_pos, self.last_u_vel = self._get_uncertainty_summary()
         self.numBit.fill(0)
@@ -160,8 +169,8 @@ class BaseISACEnv(ABC):
         self.last_h_comm = np.zeros((self.num_bs, self.num_ue), dtype=float)
         self.last_h_sens = np.zeros((self.num_bs, self.num_targets), dtype=float)
         self.cost_by_bs = np.zeros((self.num_bs, self.cost_max.size), dtype=float)
-        self.X_c = np.zeros((self.num_bs, len(self.bwp), self.num_slices, self.ue_mask.shape[1], self.max_prb))
-        self.X_s = np.zeros((self.num_bs, len(self.bwp), self.num_targets, self.max_prb))
+        self.X_c = np.zeros((self.num_bs, len(self.bwp), self.num_comm_slices, self.ue_mask.shape[1], self.max_prb))
+        self.X_s = np.zeros((self.num_bs, len(self.bwp), *self.target_shape, self.max_prb))
         self.served_ues = np.zeros(self.ue_mask.shape, dtype=bool)
         self.qos_served_ues = np.zeros(self.ue_mask.shape, dtype=bool)
         self.sinr_comm = np.zeros_like(self.X_c)
@@ -188,7 +197,7 @@ class BaseISACEnv(ABC):
         return np.asarray(true_states) + errors
 
     def set_budget(self, budget):
-        """Set integer per-step PRB caps [B,W,M+S]; None removes caps.
+        """Set integer per-step PRB caps [B,W,total_slices]; None removes caps.
 
         Target columns precede communication slice columns. The upper-level trainer owns
         frame duration, fractional-to-integer conversion and when caps change.
@@ -201,13 +210,14 @@ class BaseISACEnv(ABC):
         if (budget.shape != self.BWP_slice.shape or
                 not np.issubdtype(budget.dtype, np.integer) or np.any(budget < 0)
                 or np.any(budget.sum(axis=2) > np.asarray(self.nPrb)[None, :])):
-            raise ValueError("budget must be integer [B,W,M+S], with each BWP total <= nPrb")
+            raise ValueError("budget must be integer [B,W,total_slices], with each BWP total <= nPrb")
         if not self.bwp_mode and np.any(np.count_nonzero(budget, axis=1) > 1):
-            raise ValueError("single-BWP permits at most one BWP per BS and slice/target")
+            raise ValueError("single-BWP permits at most one BWP per BS and slice")
         self.budget = budget.copy()
+        #print(self.budget)
 
     def action_mapping(self, actions_prb):
-        """Return X_c [B,W,S,Umax,Rmax], X_s [B,W,M,Rmax]."""
+        """Return X_c [B,W,S,Umax,Rmax], X_s [B,W,ST,M,Rmax]."""
         if not self._has_reset:
             raise RuntimeError("reset() is required before allocating resources")
         if hasattr(actions_prb, "detach"):
@@ -227,67 +237,80 @@ class BaseISACEnv(ABC):
             raise ValueError(f"PRB action must have shape {expected} and destinations 0..{self.num_targets + self.num_ue}")
         if np.any(actions[:, ~self.prb_mask] != 0):
             raise ValueError("padded PRBs must be idle")
-        x_c = np.zeros((self.num_bs, len(self.bwp), self.num_slices,
+        x_c = np.zeros((self.num_bs, len(self.bwp), self.num_comm_slices,
                         self.ue_mask.shape[1], self.max_prb), dtype=np.float32)
         x_s = np.zeros((self.num_bs, len(self.bwp), self.num_targets, self.max_prb), dtype=np.float32)
         for m in range(self.num_targets):
             x_s[:, :, m, :] = actions == m + 1
         for k, (s, u) in enumerate(self.ue_indices):
             x_c[:, :, s, u, :] = actions == self.num_targets + k + 1
-        counts = np.concatenate((x_s.sum(axis=3), x_c.sum(axis=(3, 4))), axis=2)
+        counts = self.slice_layout.prb_counts(x_s, x_c)
         if not self.bwp_mode and np.any(np.count_nonzero(counts, axis=1) > 1):
-            raise ValueError("single-BWP permits at most one BWP per BS and slice/target")
+            raise ValueError("single-BWP permits at most one BWP per BS and slice")
         if self.budget is not None and np.any(counts > self.budget):
             raise ValueError("allocation exceeds the current integer PRB budget")
         used = (actions > 0).sum(axis=2)
         self.n_res = self.total_prb - used.sum(axis=1)
         self.p_res = np.maximum(0., self.p_max - used @ self.pEach)
-        return x_c, x_s
+        return x_c, x_s.reshape(self.num_bs, len(self.bwp), *self.target_shape, self.max_prb)
 
-    def _reward_components(self, aoi, u_pos, u_vel, normalized_cost, service_ratios, *, frame=False):
+    def _reward_components(self, aoi, u_pos, u_vel, normalized_cost, service_ratios, prob_suc, *, frame=False, weights=None, shaping=None):
         """Positive benefits to maximize; frame service ratios are flat per-slice."""
-        ka, ku, ks = self.reward_k
-        reduce_targets = np.mean if frame else np.sum
-        sensing_aoi = float(reduce_targets(np.exp(-ka * np.asarray(aoi) / self.a_max)))
-        sensing_uncertainty = float(reduce_targets(
-            np.exp(-ku * np.asarray(u_pos) / self.u_pos_max)
-            + np.exp(-ku * np.asarray(u_vel) / self.u_vel_max)))
+        alpha, beta, gamma, service_weight = (
+            (self.alpha, self.beta, self.gamma, self.lambda_service)
+            if weights is None else weights)
+        ka, ku, ks = self.reward_k if shaping is None else shaping
+        sensing_aoi = np.mean(np.exp(- ka * (np.asarray(aoi) / self.a_max)))
+        sensing_uncertainty = np.mean(np.exp(-ku * (np.asarray(u_pos) / self.u_pos_max))) + \
+            np.mean(np.exp(-ku * (np.asarray(u_vel) / self.u_vel_max)))
         r_cost = float(3 - np.asarray(normalized_cost).sum())
-        r_service = float(np.mean(1 - np.exp(-ks * np.asarray(service_ratios))))
-        reward = float(self.alpha * sensing_aoi + self.beta * sensing_uncertainty
-                       + self.gamma * r_cost + self.lambda_service * r_service)
+        r_service = np.average(1 - np.exp(-ks * np.asarray(service_ratios)))
+        penalty = float(
+            self.c1_position * np.average(np.maximum((u_pos / self.u_pos_max) - 1.0, 0.0))
+            + self.c2_velocity * np.average(np.maximum((u_vel / self.u_vel_max) - 1.0, 0.0))
+            + self.c3_sensing * np.average(np.maximum(self.p_d_min - prob_suc, 0.0)))
+        reward = float(alpha * sensing_aoi + beta * sensing_uncertainty
+                       + gamma * r_cost + service_weight * r_service - penalty)
+        #print(r_cost, " ", r_service, " ",sensing_aoi, " ",sensing_uncertainty)
+        #print(penalty)
         return reward, {"r_aoi": sensing_aoi, "r_uncertainty": sensing_uncertainty,
-                        "r_cost": r_cost, "r_comm": r_service}
+                        "r_cost": r_cost, "r_comm": r_service, "r_penalty": penalty}
 
     def _compute_reward(self, user_rates, user_delay, cost, p_suc, u_pos, u_vel):
         """DQN-style team reward. Scheduling indicator differs from QoS success."""
         normalized_cost = np.divide(cost, self.cost_max, out=np.zeros_like(self.cost_max), where=self.cost_max > 0)
         pi = np.asarray(self.served_ues, dtype=float)
         allocation_ratio = float(pi[self.ue_mask].sum() / self.ue_mask.sum()) if self.ue_mask.any() else 0.
-        reward, terms = self._reward_components(self.aoi, u_pos, u_vel, normalized_cost, [allocation_ratio])
-        return reward, reward, 0., dict(terms, reward=reward, r_penalty=0.,
+        reward, terms = self._reward_components(
+            self.aoi, u_pos, u_vel, normalized_cost, [allocation_ratio], p_suc)
+        penalty = terms["r_penalty"]
+        return reward, reward + penalty, penalty, dict(terms, reward=reward,
             norm_aoi=float(np.mean(self.aoi) / self.a_max), cost=np.asarray(cost).copy(),
             normalized_cost=normalized_cost, suc_embb=float(pi[:self.num_embb].sum() / (self.num_embb*self.num_ue_1embb)),
             suc_urllc=float(pi[self.num_embb:].sum() / (self.num_urllc*self.num_ue_1urllc)))
 
     def step(self, actions_prb):
         """Advance one physical step; return observations, scalar reward and diagnostics."""
-        x_c, x_s = self.action_mapping(actions_prb)  # Validate before advancing time.
+        x_c, grouped_x_s = self.action_mapping(actions_prb)
+        x_s = grouped_x_s.reshape(self.num_bs, len(self.bwp), self.num_targets, self.max_prb)
         self.current_step += 1
         self.last_BWP_slice = self.BWP_slice.copy()
-        self.BWP_slice = np.concatenate((x_s.any(axis=3), x_c.any(axis=(3, 4))), axis=2).astype(np.int8)
+        self.BWP_slice = (self.slice_layout.prb_counts(x_s, x_c) > 0).astype(np.int8)
         self.scenario.step_targets()
-        self.target_states = self.scenario.get_target_states()
+        self.target_states = self.scenario.get_target_states().reshape(self.num_targets, 6)
         for m in range(self.num_targets):
             self.ekf_common.predict(m)
         self.pred_target_states = np.asarray(self.ekf_common.state_list).copy()
         channel_out = self.channel.step(
-            X_c=x_c, X_s=x_s, bs_pos=self.bs_positions, ue_pos=self.ue_positions,
-            target_pos=self.target_states[:, :3], pred_target_pos=self.pred_target_states[:, :3])
+            X_c=x_c, X_s=grouped_x_s, bs_pos=self.bs_positions, ue_pos=self.ue_positions,
+            target_pos=self.target_states[:, :3].reshape(*self.target_shape, 3),
+            pred_target_pos=self.pred_target_states[:, :3].reshape(*self.target_shape, 3))
+        channel_out["sensing_sinr_prb"] = channel_out["sensing_sinr_prb"].reshape(self.num_bs, len(self.bwp), self.num_targets, self.max_prb)
+        channel_out["effective_sensing_sinr"] = channel_out["effective_sensing_sinr"].reshape(self.num_bs, self.num_targets)
         comm = self.comm_managers[0]
         self.sinr_comm = channel_out["comm_sinr_prb"].copy()
         spectral_eff = np.log2(1.0 + np.maximum(self.sinr_comm, 0.0))
-        self.X_c, self.X_s = x_c.copy(), x_s.copy()
+        self.X_c, self.X_s = x_c.copy(), grouped_x_s.copy()
         self.served_ues = x_c.any(axis=(0, 1, 4))
         self.sinr_sensing_prb = channel_out["sensing_sinr_prb"].copy()
         self.sinr_comm_mean = self.sinr_comm.sum(axis=(1, 4)) / self.total_prb
@@ -330,19 +353,25 @@ class BaseISACEnv(ABC):
         self.last_h_sens = np.log2(1 + channel_out["sensing_sinr_prb"]).sum(axis=(1, 3)) / self.total_prb
         self.prob_suc.fill(0.)
         self.detect_mask.fill(False)
+        self.last_measurements = [[] for _ in range(self.num_targets)]
         effective_sinr = channel_out["effective_sensing_sinr"]
         for m in range(self.num_targets):
             measurements, miss_probability = [], 1.
             for b in range(self.num_bs):
                 if effective_sinr[b, m] <= 0:
                     continue
-                detected, p_d = self.detection_list[b].detect(effective_sinr[b, m])
+                # Keyed streams keep one pair's detection/noise independent of
+                # how many other pairs were scheduled or detected.
+                pair_rng = np.random.default_rng(np.random.SeedSequence(
+                    [self.measurement_seed, self.current_step, b, m]))
+                detected, p_d = self.detection_list[b].detect(effective_sinr[b, m], rng=pair_rng)
                 miss_probability *= 1 - p_d
                 self.detect_mask[b, m] = detected
                 if detected:
                     measurement, covariance = self.measurement_list[b].gen_meas(
-                        self.target_states[m], effective_sinr[b, m])
+                        self.target_states[m], effective_sinr[b, m], rng=pair_rng)
                     measurements.append((self.bs_positions[b], measurement, covariance))
+                    self.last_measurements[m].append((b, measurement.copy(), covariance.copy()))
             self.prob_suc[m] = 1 - miss_probability
             if measurements:
                 self.ekf_common.update(m, measurements)
@@ -358,7 +387,7 @@ class BaseISACEnv(ABC):
         local_rewards = np.array([self._reward_components(
             self.aoi, u_pos, u_vel,
             np.divide(row, self.cost_max_local, out=np.zeros_like(self.cost_max_local), where=self.cost_max_local > 0),
-            [float(self.served_ues[self.ue_mask].mean()) if self.ue_mask.any() else 0.])[0] for row in self.cost_by_bs])
+            [float(self.served_ues[self.ue_mask].mean()) if self.ue_mask.any() else 0.], self.prob_suc)[0] for row in self.cost_by_bs])
         self.aoi_norm.append(float(np.mean(self.aoi) / self.a_max))
         self.prb.append(float(x_s.sum() / (self.num_bs * self.total_prb)))
         self.power.append(float(np.sum(x_s * self.pEach[None, :, None, None]) / (self.num_bs * self.p_max)))
@@ -381,8 +410,12 @@ class BaseISACEnv(ABC):
             "qos_URLLC_rate": float(urllc_qos.mean()) if urllc_qos.size else 0.,
             "mean_embb_rate_mbps": float(np.mean(self.eMBB_Thr) / 1e6),
             "comm_rate_mean_mbps": float((self.eMBB_Thr.sum() + current_bits.sum() / self.slot_duration) / (self.num_ue * 1e6)),
-            "qos_satisfaction_rate": float((np.sum(self.eMBB_Thr >= self.r_min * 1e6) + np.sum(latency_ms <= self.max_ue_delay)) / self.num_ue),
-            "mean_urllc_latency_ms": float(np.mean(latency_ms)),
+            "qos_satisfaction_rate": float(self.qos_served_ues[self.ue_mask].mean()),
+            "mean_urllc_packet_age_ms": float(np.mean(latency_ms)),
+            "mean_urllc_latency_ms": float(completed_latency[completed].mean()) if completed.any() else float("nan"),
+            "urllc_completed_packets": int(completed.sum()),
+            "urllc_on_time_packets": int((completed & (latency_ms <= self.max_ue_delay)).sum()),
+            "urllc_completed_latency_sum_ms": float(np.nansum(completed_latency)),
             "urllc_bits_step": current_bits.copy(), "urllc_packet_completed": completed,
             "urllc_completed_latency_ms": completed_latency,
             "urllc_completed_on_time": completed & (latency_ms <= self.max_ue_delay),
@@ -392,50 +425,69 @@ class BaseISACEnv(ABC):
             "energy_cost": float(cost[0]), "switch_cost": float(cost[1]),
             "guardband_cost": float(cost[2]),
             "cost_by_bs": self.cost_by_bs.copy(), "local_rewards": local_rewards}
+        info["subframes_per_frame"] = int(self.config["system_parameters"]["simulation"]["num_subframes_per_frame"])
         info.update(reward_info)
+        self.sinr_sensing_prb = self.sinr_sensing_prb.reshape(self.num_bs, len(self.bwp), *self.target_shape, self.max_prb)
         return (self._get_local_observations(), self._get_global_state(), reward,
                 lost, bool(self.current_step >= self.max_steps), info)
 
     def _get_uncertainty_summary(self):
         pos, vel = self.ekf_common.get_uncer()
-        return np.asarray(pos, dtype=np.float32), np.asarray(vel, dtype=np.float32)
+        return np.asarray(pos, dtype=np.float32).ravel(), np.asarray(vel, dtype=np.float32).ravel()
 
     def _get_local_uncertainty(self, bs_index):
         return self._get_uncertainty_summary()
 
     def _get_local_observations(self):
-        """Build normalized per-BS observations from tracking and channel features."""
-        u_pos, u_vel = self._get_uncertainty_summary()
-        target_pos = self.pred_target_states[:, :3]
-        t_frac = self.current_step / self.max_steps
-        common = [np.clip(u_pos / self.u_pos_max, 0, 1),
-                  np.clip(u_vel / self.u_vel_max, 0, 1),
+        """Approach features per BS, followed by scheduler/packet context.
+
+        Prefix: eMBB rate/Rmin, URLLC age/deadline, AoI, position/velocity
+        uncertainty, log2(1+mean eMBB SINR), minimum URLLC/target SINR, 3 costs.
+        Idle PRBs participate in SINR reductions; padded PRBs/UEs do not.
+        Quotas, activation history and packet progress describe future actions
+        and switching costs without exposing unobserved true target states.
+        """
+        up, uv = self._get_uncertainty_summary()
+        common = [self.eMBB_Thr.ravel() / (self.r_min * 1e6),
+                  self.URLLC_Latency.ravel() / self.max_ue_delay,
                   np.clip(self.aoi / self.a_max, 0, 1),
-                  np.clip(target_pos / self.d_max, -1, 1).ravel()]
+                  np.clip(up / self.u_pos_max, 0, 1),
+                  np.clip(uv / self.u_vel_max, 0, 1)]
+        caps = self.budget
+        if caps is None:
+            caps = np.broadcast_to(np.asarray(self.nPrb)[None,:,None], self.BWP_slice.shape)
+        norm_caps = caps / np.asarray(self.nPrb)[None,:,None]
+        norm_cost = np.divide(self.cost_by_bs, self.cost_max_local,
+                             out=np.zeros_like(self.cost_by_bs), where=self.cost_max_local > 0)
         observations = []
         for b in range(self.num_bs):
             observations.append(np.concatenate(common + [
-                np.clip(np.linalg.norm(target_pos - self.bs_positions[b], axis=1) / self.d_max, 0, 1),
-                np.clip(self.last_h_comm[b] / self.se_comm_scale, 0, 1),
-                np.clip(self.last_h_sens[b] / self.se_sens_scale, 0, 1),
-                np.clip(self.bs_positions[b] / self.d_max, -1, 1),
-                [self.p_res[b] / self.p_max, self.n_res[b] / self.total_prb,
-                 t_frac, np.sin(2*np.pi*t_frac), np.cos(2*np.pi*t_frac)]]))
+                np.log2(1 + self.sinr_comm_mean[b,:self.num_embb,:self.num_ue_1embb]).ravel() / self.se_comm_scale,
+                np.log2(1 + self.sinr_comm_min[b,self.num_embb:,:self.num_ue_1urllc]).ravel() / self.se_comm_scale,
+                np.log2(1 + self.sinr_sensing_min[b]) / self.se_sens_scale,
+                norm_cost[b], norm_caps[b].ravel(), self.BWP_slice[b].ravel(),
+                self.numBit.ravel() / self.required_bits_urllc,
+                self.bs_positions[b] / self.d_max,
+                [self.current_step / self.max_steps]]))
         return np.asarray(observations, dtype=np.float32)
+
+    def get_dqn_state(self):
+        return self._get_local_observations()
 
     def _costs_by_bs(self, x_c, x_s):
         return np.column_stack((self._energy_by_bs(x_c, x_s),
                                 self._switching_by_bs(), self._guardband_by_bs()))
 
     def _energy_by_bs(self, x_c, x_s):
+        x_s = np.asarray(x_s).reshape(self.num_bs, len(self.bwp), self.num_targets, self.max_prb)
         power = (x_c.sum(axis=(2, 3, 4)) + x_s.sum(axis=(2, 3))) @ self.pEach
         return power * self.dt / self.pa_efficiency
 
     def _switching_by_bs(self):
-        # BWP_slice stores sensing targets before communication slices.
+        # BWP_slice stores sensing slices before communication slices.
         delta = np.abs(self.BWP_slice.astype(float) - self.last_BWP_slice)
-        return (self.cost_switch_s * delta[:, :, :self.num_targets].sum(axis=(1, 2))
-                + self.cost_switch_c * delta[:, :, self.num_targets:].sum(axis=(1, 2)))
+        return (self.cost_switch_s * delta[:, :, :self.num_sensing_slices].sum(axis=(1, 2))
+                + self.cost_switch_c * delta[:, :, self.num_sensing_slices:].sum(axis=(1, 2)))
 
     def _guardband_by_bs(self):
         guard = np.zeros(self.num_bs)

@@ -1,0 +1,9 @@
+# PyTorch bản GPU (CUDA 12.8, hỗ trợ RTX 50xx), cài trước:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+torch
+numpy
+scipy
+pyyaml
+matplotlib
+pandas
+scikit-learn

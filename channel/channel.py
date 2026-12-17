@@ -1,4 +1,6 @@
 import numpy as np
+from ppo.utils.slice_layout import SliceLayout
+from comUtils.physical_parameters import target_properties
 
 
 class WirelessChannel:
@@ -10,7 +12,8 @@ class WirelessChannel:
          sim_config = sys_config.get("simulation")
          self.bwp = sys_config["bwp"]
          self.num_bs = sys_config["num_bs"]
-         self.num_targets = sys_config["num_target"]
+         self.target_shape = SliceLayout(sys_config).target_shape
+         self.num_targets = int(np.prod(self.target_shape))
          self.nPrb = list(sys_config["nPrb"])
          self.max_prb = max(self.nPrb)
          self.prb_mask = np.arange(self.max_prb)[None, :] < np.asarray(self.nPrb)[:, None]
@@ -27,9 +30,7 @@ class WirelessChannel:
          # thema noise
          self.noise_power = float(sys_config["noise_power_per_prb_watt"])
          
-         self.rcs = float(channel_config["target_rcs_sqm"])
-         if not np.isfinite(self.rcs) or self.rcs < 0:
-             raise ValueError("target_rcs_sqm must be finite and non-negative")
+         self.target_settings = channel_config
          self.alpha_c = float(channel_config["pathloss_exponent_comm"])
          self.alpha_s = float(channel_config["pathloss_exponent_sensing"])
          if not np.isclose(self.alpha_s, 2.0):
@@ -45,6 +46,9 @@ class WirelessChannel:
          self.c2s_eta0 = float(channel_config["c2s_leakage_eta0"])
          self.c2s_alpha = float(channel_config["c2s_leakage_alpha"])
          self.ibi_eta = float(channel_config["ibi_coupling_eta"])
+         self.clutter_cnr_ref_db = float(channel_config["CNR_ref"])
+         self.clutter_alpha = float(channel_config["clutter_alpha"])
+         self.clutter_d_ref = float(channel_config["d_ref"])
 
         # Reference path loss at 1m: beta0 = (lambda / (4 * pi * 1))^2
         # This should be taken through config file
@@ -69,7 +73,7 @@ class WirelessChannel:
          self.c2s_matrix *= self.prb_mask[:, :, None, None] * self.prb_mask[None, None, :, :]
         #rng
          seed = sim_config.get("seed", self.config.get("seed", 42))
-         self.rng = np.random.default_rng(seed)
+         self.reset(seed)
      
     def compute_comm_beamforming_gain(self, bs_pos, ue_pos, pred_ue_pos=None):
         """
@@ -97,7 +101,7 @@ class WirelessChannel:
 
         return G_beam_c.astype(np.float32)
  
-    def compute_sensing_beamforming_gain(self, bs_pos, target_pos, pred_target_pos) :
+    def _compute_sensing_beamforming_gain_flat(self, bs_pos, target_pos, pred_target_pos) :
         """
         Compute sensing beamforming gain
         Arguments:
@@ -176,7 +180,7 @@ class WirelessChannel:
 
         return comm_gain.astype(np.float32)
     
-    def get_sensing_channel_gain(self, bs_pos, target_pos, pred_target_pos):
+    def _get_sensing_channel_gain_flat(self, bs_pos, target_pos, pred_target_pos):
         """
         Compute effective sensing channel gain.
         Parameters
@@ -195,11 +199,11 @@ class WirelessChannel:
 
         # Radar path gain
         X_sigma = self.rng.normal(0.0, self.shadowing, size=(self.num_bs, self.num_targets))
-        G_path = (self.wavelength ** 2 * self.rcs / ((4.0 * np.pi) ** 3 * dist ** 4) * \
+        G_path = (self.wavelength ** 2 * self._compute_rcs_flat(bs_pos, target_pos) / ((4.0 * np.pi) ** 3 * dist ** 4) * \
             10.0 ** (-2.0 * X_sigma / 10.0))
 
         # Beamforming gain
-        beam_gain = (self.compute_sensing_beamforming_gain(bs_pos, target_pos, pred_target_pos))
+        beam_gain = (self._compute_sensing_beamforming_gain_flat(bs_pos, target_pos, pred_target_pos))
 
         # Small-scale fading
         h = (self.rng.standard_normal((self.num_bs, num_bwp, self.num_targets, self.max_prb)) + \
@@ -240,7 +244,7 @@ class WirelessChannel:
         return leakage.astype(np.float32)
     
 
-    def compute_ibi_interference(self, X_s, X_c, bs_position):
+    def _compute_ibi_interference_flat(self, X_s, X_c, bs_position):
         """
         Compute inter-BS radar interference.
         Parameters
@@ -278,7 +282,7 @@ class WirelessChannel:
         return ibi_interf[:, :, None, :].astype(np.float32)
 
  
-    def get_sensing_sinr(self, X_s, X_c, bs_pos, target_pos, pred_target_pos=None, sensing_gain=None, ibi_interf=None):
+    def _get_sensing_sinr_flat(self, X_s, X_c, bs_pos, target_pos, pred_target_pos=None, sensing_gain=None, ibi_interf=None):
         """
         Compute sensing SINR.
         Parameters
@@ -294,7 +298,7 @@ class WirelessChannel:
             sensing_sinr_prb : (np.ndarray, [B,W,M,R])    
         """
         if sensing_gain is None:
-            sensing_gain = self.get_sensing_channel_gain(bs_pos, target_pos, pred_target_pos)
+            sensing_gain = self._get_sensing_channel_gain_flat(bs_pos, target_pos, pred_target_pos)
         noise_power_w = (self.noise_power * (2.0 ** np.asarray(self.bwp)))
         noise_power_w = (noise_power_w[None,:,None,None])
 
@@ -305,20 +309,22 @@ class WirelessChannel:
 
         # Communication leakage, shape [B,W,M,R]
         c2s_interf = self.compute_c2s_interference(X_c)
+        # Clutter
+        clutter_interf = self._compute_clutter_flat(bs_pos, target_pos)
+        clutter_interf = clutter_interf[:, :, :, None]
 
         # Inter-BS interference, shape [B,W,M,R]
         if ibi_interf is None:
-            ibi_interf = self.compute_ibi_interference(X_s, X_c, bs_pos)
-        total_interf = (noise_power_w + c2s_interf + ibi_interf)
+            ibi_interf = self._compute_ibi_interference_flat(X_s, X_c, bs_pos)
+        total_interf = (noise_power_w + c2s_interf + ibi_interf + clutter_interf)
 
         sensing_sinr_prb = np.where(X_s > 0, signal_power / np.maximum(total_interf, 1e-16), 0.0).astype(np.float32)
         
         # Γ_{b,m}, sum over W (BWP) and R (PRB)
         effective_sensing_sinr = np.sum(sensing_sinr_prb, axis=(1, 3)).astype(np.float32)
-
         return (effective_sensing_sinr, sensing_sinr_prb)
 
-    def get_comm_sinr(self, X_c, X_s, bs_pos, ue_pos, pred_ue_pos=None, comm_gain=None, ibi_interf=None):
+    def _get_comm_sinr_flat(self, X_c, X_s, bs_pos, ue_pos, pred_ue_pos=None, comm_gain=None, ibi_interf=None):
         """Return communication SINR summed over PRBs and per PRB.
 
         Reuse precomputed gains and [B,W,1,R] IBI when supplied.
@@ -327,7 +333,7 @@ class WirelessChannel:
         if comm_gain is None:
             comm_gain = self.get_comm_channel_gain(bs_pos, ue_pos, pred_ue_pos)
         if ibi_interf is None:
-            ibi_interf = self.compute_ibi_interference(X_s, X_c, bs_pos)
+            ibi_interf = self._compute_ibi_interference_flat(X_s, X_c, bs_pos)
         signal = X_c * comm_gain * self.pEach[None, :, None, None, None]
         noise = (self.noise_power * 2.0 ** np.asarray(self.bwp))[None, :, None, None, None]
         denominator = noise + ibi_interf[:, :, None, :, :]
@@ -335,7 +341,7 @@ class WirelessChannel:
         return sinr.sum(axis=-1), sinr
     
     
-    def step(self, X_c, X_s, bs_pos, ue_pos, target_pos, pred_target_pos=None, pred_ue_pos=None):
+    def _step_flat(self, X_c, X_s, bs_pos, ue_pos, target_pos, pred_target_pos=None, pred_ue_pos=None):
         """
         Simulate physical layer channel.
         Parameters
@@ -362,13 +368,13 @@ class WirelessChannel:
             ue_pos,
             pred_ue_pos
         )
-        ibi_interf = self.compute_ibi_interference(X_s, X_c, bs_pos)
+        ibi_interf = self._compute_ibi_interference_flat(X_s, X_c, bs_pos)
 
         # =====================================
         # Sensing channel gain
         # =====================================
 
-        sensing_gain = self.get_sensing_channel_gain(
+        sensing_gain = self._get_sensing_channel_gain_flat(
             bs_pos,
             target_pos,
             pred_target_pos
@@ -379,7 +385,7 @@ class WirelessChannel:
         # =====================================
 
         effective_sensing_sinr, sensing_sinr_prb = (
-            self.get_sensing_sinr(
+            self._get_sensing_sinr_flat(
                 X_s=X_s,
                 X_c=X_c,
                 bs_pos=bs_pos,
@@ -390,7 +396,7 @@ class WirelessChannel:
             )
         )
 
-        effective_comm_sinr, comm_sinr_prb = self.get_comm_sinr(
+        effective_comm_sinr, comm_sinr_prb = self._get_comm_sinr_flat(
             X_c, X_s, bs_pos, ue_pos, pred_ue_pos,
             comm_gain=comm_gain, ibi_interf=ibi_interf)
         return {
@@ -404,3 +410,91 @@ class WirelessChannel:
             "sensing_sinr_prb":
                 sensing_sinr_prb,
         }
+
+
+    def reset(self, seed=None):
+        self.rng = np.random.default_rng(np.random.SeedSequence(seed, spawn_key=(3,)))
+        self.rcs, self.Km = target_properties(self.target_settings, self.num_targets, seed)
+
+    def _compute_rcs_flat(self, bs_pos, target_pos):
+        target_pos = np.asarray(target_pos, dtype=float)
+        if target_pos.shape != (self.num_targets, 3):
+            raise ValueError("target_pos must be [num_target,3]")
+        diff = target_pos[None, :, :] - np.asarray(bs_pos)[:, None, :]
+        distance = np.maximum(np.linalg.norm(diff, axis=-1), 1e-9)
+        cos_alpha = np.clip(diff[..., 2] / distance, -1., 1.)
+        return np.maximum(self.rcs[None, :] * (1. + self.Km[None, :] * cos_alpha), 1e-12)
+    
+    def _compute_clutter_flat(self, bs_pos, target_pos):
+        """
+        Calculate the clutter between BSs and targets
+        Returns
+        -------
+        clutter_power
+            [B,W,N]
+        """
+        diff = (np.asarray(target_pos)[None,:,:] - np.asarray(bs_pos)[:,None,:])
+
+        distance = np.maximum(np.linalg.norm(diff, axis=-1), 1.0)
+        cnr_db = (self.clutter_cnr_ref_db - 10.0 * self.clutter_alpha * np.log10(distance/self.clutter_d_ref))
+        cnr_lin = 10.0 ** (cnr_db / 10.0)
+        clutter = (cnr_lin[:,None,:] * self.noise_power * (2.0 ** np.asarray(self.bwp))[None,:,None])
+        return clutter.astype(np.float32)
+
+    def _flat_positions(self, positions):
+        array = np.asarray(positions)
+        if array.shape != (*self.target_shape, 3):
+            raise ValueError("target positions must be [ST,M,3]")
+        return array.reshape(self.num_targets, 3)
+
+    def _flat_allocation(self, allocation):
+        array = np.asarray(allocation)
+        if array.shape != (self.num_bs, len(self.bwp), *self.target_shape, self.max_prb):
+            raise ValueError("sensing allocation must be [B,W,ST,M,R]")
+        return array.reshape(self.num_bs, len(self.bwp), self.num_targets, self.max_prb)
+
+    def compute_sensing_beamforming_gain(self, bs_pos, target_pos, pred_target_pos):
+        gain = self._compute_sensing_beamforming_gain_flat(
+            bs_pos, self._flat_positions(target_pos), self._flat_positions(pred_target_pos))
+        return gain.reshape(self.num_bs, *self.target_shape)
+    
+    def compute_clutter(self, bs_pos, target_pos):
+        clutter = self._compute_clutter_flat(bs_pos, self._flat_positions(target_pos))
+        return clutter.reshape(self.num_bs, len(self.bwp), *self.target_shape)
+
+    def get_sensing_channel_gain(self, bs_pos, target_pos, pred_target_pos):
+        gain = self._get_sensing_channel_gain_flat(
+            bs_pos, self._flat_positions(target_pos), self._flat_positions(pred_target_pos))
+        return gain.reshape(self.num_bs, len(self.bwp), *self.target_shape, self.max_prb)
+
+    def compute_ibi_interference(self, X_s, X_c, bs_position):
+        return self._compute_ibi_interference_flat(self._flat_allocation(X_s), X_c, bs_position)
+
+    def get_sensing_sinr(self, X_s, X_c, bs_pos, target_pos, pred_target_pos=None,
+                         sensing_gain=None, ibi_interf=None):
+        effective, per_prb = self._get_sensing_sinr_flat(
+            self._flat_allocation(X_s), X_c, bs_pos, self._flat_positions(target_pos),
+            None if pred_target_pos is None else self._flat_positions(pred_target_pos),
+            None if sensing_gain is None else self._flat_allocation(sensing_gain), ibi_interf)
+        return (effective.reshape(self.num_bs, *self.target_shape),
+                per_prb.reshape(self.num_bs, len(self.bwp), *self.target_shape, self.max_prb))
+
+    def get_comm_sinr(self, X_c, X_s, bs_pos, ue_pos, pred_ue_pos=None,
+                      comm_gain=None, ibi_interf=None):
+        return self._get_comm_sinr_flat(X_c, self._flat_allocation(X_s), bs_pos,
+                                       ue_pos, pred_ue_pos, comm_gain, ibi_interf)
+
+    def step(self, X_c, X_s, bs_pos, ue_pos, target_pos, pred_target_pos=None, pred_ue_pos=None):
+        """PHY boundary: X_s [B,W,ST,M,R], positions [ST,M,3]."""
+        result = self._step_flat(
+            X_c, self._flat_allocation(X_s), bs_pos, ue_pos,
+            self._flat_positions(target_pos),
+            None if pred_target_pos is None else self._flat_positions(pred_target_pos), pred_ue_pos)
+        for name in ("sensing_gain", "sensing_sinr_prb"):
+            if name in result:
+                result[name] = result[name].reshape(self.num_bs, len(self.bwp), *self.target_shape, self.max_prb)
+        result["effective_sensing_sinr"] = result["effective_sensing_sinr"].reshape(self.num_bs, *self.target_shape)
+        return result
+
+    def compute_rcs(self, bs_pos, target_pos):
+        return self._compute_rcs_flat(bs_pos, self._flat_positions(target_pos)).reshape(self.num_bs, *self.target_shape)

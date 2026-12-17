@@ -4,9 +4,9 @@ hierarchical_parameters:
   # ============================================================================
   timescale:
     subframes_per_frame: 10            # F = 10 subframes trong 1 Frame (SAC ra quyết định mỗi 10 ms)
-    total_episodes: 2000               # Tổng số episode huấn luyện; giống mappo.yaml để so sánh cùng số bước môi trường
-    episode_length: 100                # Số subframe trong 1 episode (100 subframes = 10 frames)
-    save_interval: 20                  # Lưu checkpoint sau mỗi 20 episodes
+    total_episodes: 12000               # Tổng số episode huấn luyện hierarchical
+    episode_length: 100                # Số subframe trong 1 episode (50 subframes = 5 frames)
+    save_interval: 1000                   # 100 episode × 50 bước = 5000 frame giữa các checkpoint
     log_interval: 1                    # Ghi log sau mỗi 1 episode
     seed: 42                           # Random seed cố định để tái lập kết quả
     device: "cuda"                     # "cuda" hoặc "cpu"
@@ -21,12 +21,12 @@ hierarchical_parameters:
     gamma: 0.99                        # Hệ số chiết khấu cấp Frame
     tau: 0.005                         # Hệ số Soft-update Polyak cho Target Critic
     init_alpha: 0.2                    # Giá trị khởi tạo của alpha (khám phá)
-    batch_size: 32                     # Kích thước batch update SAC
+    batch_size: 128                     # Kích thước batch update SAC
     policy_delay: 2                    # Cập nhật Actor sau mỗi 2 lần cập nhật Critic
     replay_capacity: 10000             # Kích thước Replay Buffer cấp Frame
-    hidden_dims: [256, 256]            # Lớp ẩn của Actor và 2 Critic
+    hidden_dims: [128, 128]            # Lớp ẩn của Actor và 2 Critic
     grad_clip: 5.0                     # Ngưỡng cắt gradient
-    warmup_steps: 1000                 # Số frame trong buffer trước khi bắt đầu update (= 100 episode)
+    warmup_steps: 1000                 # Số frame trong buffer trước khi bắt đầu update (1 frame = 10 subframe)
 
   # ============================================================================
   # 3. Siêu tham số DQN (Subframe Level - Phân bổ rời rạc PRB)
@@ -36,29 +36,27 @@ hierarchical_parameters:
     gamma: 0.95                        # Hệ số chiết khấu cấp Subframe
     epsilon_start: 1.0                 # Epsilon ban đầu (khám phá 100%)
     epsilon_min: 0.05                  # Epsilon tối thiểu
+    epsilon_decay_unit: episode        # episode hoặc subframe
     epsilon_decay: 0.995               # Hệ số nhân epsilon sau mỗi episode
     target_update_freq: 50             # Số bước cập nhật Target Q-Network
-    batch_size: 64                     # Kích thước batch update DQN
+    batch_size: 128                     # Kích thước batch update DQN
     replay_capacity: 50000             # Kích thước Replay Buffer cấp Subframe
-    hidden_dims: [256, 256]            # Lớp ẩn của Q-Network
+    hidden_dims: [512, 512]            # Lớp ẩn của Q-Network
     grad_clip: 1.0                     # Ngưỡng cắt gradient
-    warmup_steps: 500                  # Số subframe trong buffer trước khi bắt đầu update (= 5 episode)
+    warmup_steps: 500                  # Số bước vật lý trước lần update đầu, tính chung cho tất cả BS
 
-  # ============================================================================
-  # 4. Trọng số Reward (Bám sát Eq. 4 và Eq. 9 trong Approach___Benchmark.pdf)
-  # ============================================================================
   reward_weights:
     sac:
-      alpha: 0.25                      # Trọng số AoI
-      beta: 0.50                       # Trọng số độ bất định vị trí + vận tốc EKF
-      gamma: 0.15                      # Trọng số chi phí BWP (năng lượng, chuyển mạch, phân mảnh, guardband)
-      lambda_qos: 0.30                 # Trọng số vi phạm tỷ lệ phục vụ QoS của 2 loại slice
-    
+      alpha: 0.15                      # Trọng số AoI
+      beta: 0.35                       # Trọng số độ bất định vị trí + vận tốc EKF
+      gamma: 0.25                      # Trọng số chi phí BWP (năng lượng, chuyển mạch, guardband)
+      lambda_qos: 0.25                 # Trọng số vi phạm tỷ lệ phục vụ QoS của 2 loại slice
+
     dqn:
-      alpha: 0.30
-      beta: 0.40
-      gamma: 0.15
-      lambda_qos: 0.20
-      k1: 1.0                          # Tham số hàm mũ f1(x) = exp(-k1 * x)
-      k2: 1.0                          # Tham số hàm mũ f2(x)
-      k3: 1.0                          # Tham số hàm mũ f3(x)
+      alpha: 0.15
+      beta: 0.35
+      gamma: 0.25
+      lambda_qos: 0.25
+      k1: 0.5                          # Tham số hàm mũ f1(x) = exp(-k1 * x)
+      k2: 0.5                          # Tham số hàm mũ f2(x)
+      k3: 0.5                         # Tham số hàm mũ f3(x)
