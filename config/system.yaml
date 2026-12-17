@@ -82,7 +82,6 @@ system_parameters:
     noise_figure_db: 7.0               # Hệ số tạp âm đầu thu UE: NF_ue = 7.0 dB
     height_m: 1.5                      # Độ cao thiết bị UE: 1.5 m
     min_distance_to_bs_m: 10.0         # Khoảng cách tối thiểu từ UE đến trạm BS (tránh chia 0)
-    mobility_model: "quasi_static"     # Vị trí UE cố định trong 1 episode
     traffic_model: "full_buffer"       # Mô hình lưu lượng: Full-buffer (luôn có data cần tải)
 
   # ----------------------------------------------------------------------------
@@ -110,8 +109,9 @@ system_parameters:
     ue_height_m: 1.5                   # Độ cao thiết bị người dùng UE: 1.5 m
     target_height_min_m: 10.0          # Độ cao bay tối thiểu của target: 10.0 m
     target_height_max_m: 50.0          # Độ cao bay tối đa của target: 50.0 m
-    target_velocity_min_mps: 0.0       # Vận tốc tối thiểu của target: 0.0 m/s 
-    target_velocity_max_mps: 60.0      # Vận tốc tối đa của target: 60.0 m/s 
+    mobility_scenario: "medium"          # Kịch bản di chuyển cho cả UE và target: "slow" (1-5 m/s), "medium" (10-25 m/s), "fast" (30-60 m/s)
+    target_velocity_min_mps: 0.0       # Vận tốc tham chiếu tối thiểu của target (bị override bởi mobility_scenario)
+    target_velocity_max_mps: 60.0      # Vận tốc tham chiếu tối đa của target (bị override bởi mobility_scenario)
 
   # ----------------------------------------------------------------------------
   # 8. Thời gian mô phỏng (Time Horizon)
