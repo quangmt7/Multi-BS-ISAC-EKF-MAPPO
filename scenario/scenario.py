@@ -136,21 +136,22 @@ class Scenario:
     Multi-BS ISAC scenario.
 
     Communication:
-        UE mobility: Stable / Low / High.
+        UE mobility: slow (1-5 m/s) / medium (10-25 m/s) / fast (30-60 m/s)
+        with 2D constant-velocity motion and boundary reflection.
 
     Sensing:
-        CV mobility + Gaussian process noise
-        + boundary reflection.
+        3D CV mobility aligned with the active mobility scenario + Gaussian
+        process noise + boundary reflection.
 
     EKF:
         Constant Velocity model.
     """
 
-    # Mobility configuration
+    # Mobility configuration (shared across UEs and sensing targets)
     MOBILITY_SPEEDS = {
-        "stable": (0.0, 0.0),
-        "low": (1.0, 5.0),
-        "high": (30.0, 60.0)
+        "slow": (1.0, 5.0),
+        "medium": (10.0, 25.0),
+        "fast": (30.0, 60.0),
     }
 
     def __init__(
@@ -159,7 +160,7 @@ class Scenario:
         cfg_ekf: Optional[dict] = None,
         cfg_mappo: Optional[dict] = None,
         seed: int = 42,
-        mobility_scenario: str = "stable"
+        mobility_scenario: str = "slow"
     ):
 
         self.rng = np.random.default_rng(seed)
@@ -391,13 +392,8 @@ class Scenario:
             sc.get("target_height_max_m", 50.0)
         )
 
-        self.tgt_v_min = float(
-            sc.get("target_velocity_min_mps", 0.0)
-        )
-
-        self.tgt_v_max = float(
-            sc.get("target_velocity_max_mps", 60.0)
-        )
+        self.tgt_v_min = float(self.ue_speed_min)
+        self.tgt_v_max = float(self.ue_speed_max)
 
         # =====================================================
         # 7. EKF Constant Velocity model
@@ -564,12 +560,8 @@ class Scenario:
                 # Find valid initial position
                 for attempt in range(10000):
 
-                    #if self.mobility_scenario == "stable":
                     x = self.rng.uniform(0.0, self.area_x)
                     y = self.rng.uniform(0.0, self.area_y)
-                    #else:
-                    #    x = self.rng.uniform(0.0, self.area_x)
-                    #    y = self.rng.uniform(0.0, self.area_y)
 
                     # Check area boundaries
                     if not (
@@ -602,29 +594,21 @@ class Scenario:
                 )
 
                 # Initialize velocity
-                if self.mobility_scenario == "stable":
+                speed = self.rng.uniform(
+                    self.ue_speed_min,
+                    self.ue_speed_max
+                )
 
-                    velocity = np.zeros(
-                        3, dtype=np.float64
-                    )
+                direction = self.rng.uniform(
+                    0.0,
+                    2.0 * np.pi
+                )
 
-                else:
-
-                    speed = self.rng.uniform(
-                        self.ue_speed_min,
-                        self.ue_speed_max
-                    )
-
-                    direction = self.rng.uniform(
-                        0.0,
-                        2.0 * np.pi
-                    )
-
-                    velocity = np.array([
-                        speed * np.cos(direction),
-                        speed * np.sin(direction),
-                        0.0
-                    ], dtype=np.float64)
+                velocity = np.array([
+                    speed * np.cos(direction),
+                    speed * np.sin(direction),
+                    0.0
+                ], dtype=np.float64)
 
                 ue = UserEquipment(
                     ue_id=ue_id,
@@ -730,9 +714,6 @@ class Scenario:
     # Update UE mobility
     # =========================================================
     def step_ues(self) -> None:
-
-        if self.mobility_scenario == "stable":
-            return
 
         dt = self.dt
 

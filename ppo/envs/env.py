@@ -25,7 +25,7 @@ class BaseISACEnv(ABC):
     energy, switching, guardband.
     """
 
-    def __init__(self, config: dict, cost_max=None, bwp_mode=True):
+    def __init__(self, config: dict, cost_max=None, bwp_mode=True, mobility_scenario=None):
         ProjectConfig(config).validate()
         self.config = config
         self.bwp_mode = bool(bwp_mode)
@@ -94,7 +94,16 @@ class BaseISACEnv(ABC):
         self.se_sens_scale = float(np.log2(1 + sys_config["sinr"]["gamma_s_min_linear"]))
 
         self.ekf_config = ekf_config
-        self.scenario = Scenario(config, cfg_ekf=ekf_config)
+        resolved_mobility = (
+            mobility_scenario
+            if mobility_scenario is not None
+            else geometry.get("mobility_scenario")
+            or sys_config.get("ue_parameters", {}).get("mobility_scenario")
+        )
+        self.mobility_scenario = str(resolved_mobility).lower()
+        self.scenario = Scenario(
+            config, cfg_ekf=ekf_config, mobility_scenario=self.mobility_scenario
+        )
         self.channel = WirelessChannel(config)
         # CommunicationManager's API aggregates all BSs; call it once per step.
         self.comm_managers = [CommunicationManager(config, b) for b in range(self.num_bs)]
@@ -296,7 +305,9 @@ class BaseISACEnv(ABC):
         self.current_step += 1
         self.last_BWP_slice = self.BWP_slice.copy()
         self.BWP_slice = (self.slice_layout.prb_counts(x_s, x_c) > 0).astype(np.int8)
+        self.scenario.step_ues()
         self.scenario.step_targets()
+        self.ue_positions = self.scenario.get_ue_positions()
         self.target_states = self.scenario.get_target_states().reshape(self.num_targets, 6)
         for m in range(self.num_targets):
             self.ekf_common.predict(m)
