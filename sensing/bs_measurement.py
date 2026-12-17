@@ -23,6 +23,8 @@ class BSMeasurement:
         self.state_dim = ekf_config["state_dim"]
         self.measurement_dim = ekf_config["measurement_dim"]
         self.bs_position = []
+        # Reuse the constant zero-mean vector for repeated measurements.
+        self._noise_mean = np.zeros(3, dtype=float)
 
         self.gamma_ref = float(ekf_config["measurement_noise"]["gamma_0_linear"])
 
@@ -74,8 +76,9 @@ class BSMeasurement:
             dy = y - yb
             dz = z - zb
 
-            horizontal_distance = np.sqrt(dx**2 + dy**2)
-            range_ = np.sqrt(dx**2 + dy**2 + dz**2)
+            horizontal_sq = dx**2 + dy**2
+            horizontal_distance = np.sqrt(horizontal_sq)
+            range_ = np.sqrt(horizontal_sq + dz**2)
             azimuth = np.arctan2(dy, dx)
             elevation = np.arctan2(dz, horizontal_distance)
 
@@ -119,7 +122,8 @@ class BSMeasurement:
 
         R = self.measurement_covariance(sensing_sinr)
 
-        noise = (np.random if rng is None else rng).multivariate_normal(mean=np.zeros(3),cov=R)
+        noise = (np.random if rng is None else rng).multivariate_normal(
+            mean=self._noise_mean, cov=R)
 
         measurement = true_measurement + noise
 

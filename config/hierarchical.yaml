@@ -4,7 +4,7 @@ hierarchical_parameters:
   # ============================================================================
   timescale:
     subframes_per_frame: 10            # F = 10 subframes trong 1 Frame (SAC ra quyết định mỗi 10 ms)
-    total_episodes: 5000               # Tổng số episode huấn luyện hierarchical
+    total_episodes: 14000               # Tổng số episode huấn luyện hierarchical
     episode_length: 100                # Số subframe trong 1 episode (50 subframes = 5 frames)
     save_interval: 1000                   # 100 episode × 50 bước = 5000 frame giữa các checkpoint
     log_interval: 1                    # Ghi log sau mỗi 1 episode
@@ -32,8 +32,8 @@ hierarchical_parameters:
   # 3. Siêu tham số DQN (Subframe Level - Phân bổ rời rạc PRB)
   # ============================================================================
   dqn:
-    lr: 1.0e-3                         # Tốc độ học mạng Q-Network
-    gamma: 0.95                        # Hệ số chiết khấu cấp Subframe
+    lr: 5.0e-4                         # Tốc độ học mạng Q-Network
+    gamma: 0.99                        # Hệ số chiết khấu cấp Subframe
     epsilon_start: 1.0                 # Epsilon ban đầu (khám phá 100%)
     epsilon_min: 0.05                  # Epsilon tối thiểu
     epsilon_decay_unit: episode        # episode hoặc subframe

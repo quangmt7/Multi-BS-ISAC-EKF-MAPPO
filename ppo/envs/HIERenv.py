@@ -2,6 +2,10 @@ from .env import BaseISACEnv
 import numpy as np
 
 class HierISACEnv(BaseISACEnv):
+    def _local_cost_weight(self):
+        """Use DQN gamma for per-step local rewards, not MAPPO gamma."""
+        return self.config["hierarchical_parameters"]["reward_weights"]["dqn"]["gamma"]
+
     def _reward_components(self, aoi, u_pos, u_vel, normalized_cost, service_ratios,
                            prob_suc, *, frame=False):
         settings = self.config["hierarchical_parameters"]["reward_weights"]
@@ -17,6 +21,7 @@ class HierISACEnv(BaseISACEnv):
         self._frame_steps = None
         self._uses_frames = False
         self.last_frame_summary = None
+        self._frame_ue_counts = self.ue_mask.sum(axis=1)
         return result
 
     def begin_frame(self, ratios, num_subframes=None):
@@ -65,7 +70,9 @@ class HierISACEnv(BaseISACEnv):
         remaining = np.where(total[:, :, 0] > 0, np.asarray(self.nPrb)[None, :] - quota.sum(axis=2), 0)
         # Stable ties follow target/slice column order; zero-weight rows stay idle.
         order = np.argsort(-(ideal - quota), axis=2, kind="stable")
-        rank = np.argsort(order, axis=2)
+        rank = np.empty_like(order)
+        ranks = np.broadcast_to(np.arange(order.shape[2]), order.shape)
+        np.put_along_axis(rank, order, ranks, axis=2)
         quota += rank < remaining[:, :, None]
         return quota, frame_ratios
 
@@ -78,11 +85,11 @@ class HierISACEnv(BaseISACEnv):
         self._frame_steps += 1
         self._frame_cost += self.cost_by_bs.sum(axis=0)
         self._frame_aoi += self.aoi
-        up, uv = self._get_uncertainty_summary()
-        self._frame_u_pos += up
-        self._frame_u_vel += uv
+        # BaseISACEnv.step() has already computed these posterior summaries.
+        self._frame_u_pos += self.last_u_pos
+        self._frame_u_vel += self.last_u_vel
         self._frame_prob_suc += self.prob_suc
-        counts = self.ue_mask.sum(axis=1)
+        counts = self._frame_ue_counts
         self._frame_service += np.divide(
             self.qos_served_ues.sum(axis=1), counts,
             out=np.zeros(self.num_comm_slices, dtype=float), where=counts > 0)

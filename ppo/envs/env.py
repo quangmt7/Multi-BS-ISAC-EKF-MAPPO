@@ -249,10 +249,18 @@ class BaseISACEnv(ABC):
         x_c = np.zeros((self.num_bs, len(self.bwp), self.num_comm_slices,
                         self.ue_mask.shape[1], self.max_prb), dtype=np.float32)
         x_s = np.zeros((self.num_bs, len(self.bwp), self.num_targets, self.max_prb), dtype=np.float32)
-        for m in range(self.num_targets):
-            x_s[:, :, m, :] = actions == m + 1
-        for k, (s, u) in enumerate(self.ue_indices):
-            x_c[:, :, s, u, :] = actions == self.num_targets + k + 1
+        # Indexed allocation avoids scanning the PRB tensor per target and UE.
+        bs_idx, bwp_idx, prb_idx = np.nonzero(actions)
+        destinations = actions[bs_idx, bwp_idx, prb_idx]
+        sensing = destinations <= self.num_targets
+        x_s[bs_idx[sensing], bwp_idx[sensing],
+            destinations[sensing] - 1, prb_idx[sensing]] = 1.0
+        ue_idx = destinations[~sensing] - self.num_targets - 1
+        valid_ue = ue_idx < len(self.ue_indices)
+        if np.any(valid_ue):
+            ue_slices, ue_cols = self.ue_indices[ue_idx[valid_ue]].T
+            x_c[bs_idx[~sensing][valid_ue], bwp_idx[~sensing][valid_ue],
+                ue_slices, ue_cols, prb_idx[~sensing][valid_ue]] = 1.0
         counts = self.slice_layout.prb_counts(x_s, x_c)
         if not self.bwp_mode and np.any(np.count_nonzero(counts, axis=1) > 1):
             raise ValueError("single-BWP permits at most one BWP per BS and slice")
@@ -359,9 +367,8 @@ class BaseISACEnv(ABC):
         self.numBit[completed] = 0.
         self.URLLC_Latency[completed] = 0.
         # Pool only real PRBs and real UEs for the existing observation layout.
-        comm_features = spectral_eff.sum(axis=(1, 4)) / self.total_prb
-        self.last_h_comm = comm_features[:, self.ue_mask]
-        self.last_h_sens = np.log2(1 + channel_out["sensing_sinr_prb"]).sum(axis=(1, 3)) / self.total_prb
+        self.last_h_comm = self.se_comm_mean[:, self.ue_mask]
+        self.last_h_sens = self.se_sensing_mean.copy()
         self.prob_suc.fill(0.)
         self.detect_mask.fill(False)
         self.last_measurements = [[] for _ in range(self.num_targets)]
@@ -510,12 +517,13 @@ class BaseISACEnv(ABC):
                 + self.cost_switch_c * delta[:, :, self.num_sensing_slices:].sum(axis=(1, 2)))
 
     def _guardband_by_bs(self):
-        guard = np.zeros(self.num_bs)
         active = self.BWP_slice.any(axis=2)
-        for w, other in self.adjacent_bwp_pairs:
-            guard += (np.ceil(self.cost_gb * abs(self.bwp[w] - self.bwp[other]))
-                      * active[:, w] * active[:, other])
-        return guard
+        if not self.adjacent_bwp_pairs:
+            return np.zeros(self.num_bs, dtype=float)
+        pairs = np.asarray(self.adjacent_bwp_pairs)
+        weights = np.ceil(self.cost_gb * np.abs(
+            np.asarray(self.bwp)[pairs[:, 0]] - np.asarray(self.bwp)[pairs[:, 1]]))
+        return (active[:, pairs[:, 0]] & active[:, pairs[:, 1]]) @ weights
 
     def compute_energy_cost(self, X_c, X_s):
         """Total transmission energy in J, including power-amplifier efficiency."""
@@ -580,30 +588,11 @@ class BaseISACEnv(ABC):
 
         # Gom nhóm theo khoảng AoI nguyên
         aoi_group = np.floor(aoi_norm).astype(int)
-
-        x_min = int(np.min(aoi_group))
-        x_max = int(np.max(aoi_group))
-        x_bins = np.arange(x_min, x_max + 1)
-
-        x_valid = []
-        prb_mean = []
-        power_mean = []
-
-        for x_bin in x_bins:
-            mask = aoi_group == x_bin
-
-            if np.any(mask):
-                x_valid.append(x_bin)
-                prb_mean.append(
-                    np.mean(prb_sensing_ratio[mask])
-                )
-                power_mean.append(
-                    np.mean(power_sensing_ratio[mask])
-                )
-
-        x_valid = np.asarray(x_valid)
-        prb_mean = np.asarray(prb_mean)
-        power_mean = np.asarray(power_mean)
+        x_valid, inverse, counts = np.unique(
+            aoi_group, return_inverse=True, return_counts=True)
+        prb_mean = np.bincount(inverse, weights=prb_sensing_ratio) / counts
+        power_mean = np.bincount(inverse, weights=power_sensing_ratio) / counts
+        x_bins = np.arange(x_valid[0], x_valid[-1] + 1)
 
         # Tạo thư mục lưu hình
         os.makedirs(save_dir, exist_ok=True)
@@ -625,7 +614,8 @@ class BaseISACEnv(ABC):
         ax.set_xlabel("Normalized AoI ($AoI_{norm}$)", fontsize=12)
         ax.set_ylabel("Mean sensing PRB usage ratio", fontsize=12)
         ax.set_title("Sensing PRB Usage vs. Normalized AoI", fontsize=13)
-        ax.set_xticks(x_bins)
+        if len(x_bins) <= 30:
+            ax.set_xticks(x_bins)
         ax.grid(True, linestyle="--", alpha=0.5)
         ax.legend()
 
@@ -652,7 +642,8 @@ class BaseISACEnv(ABC):
         ax.set_xlabel("Normalized AoI ($AoI_{norm}$)", fontsize=12)
         ax.set_ylabel("Mean sensing power usage ratio", fontsize=12)
         ax.set_title("Sensing Power Usage vs. Normalized AoI", fontsize=13)
-        ax.set_xticks(x_bins)
+        if len(x_bins) <= 30:
+            ax.set_xticks(x_bins)
         ax.grid(True, linestyle="--", alpha=0.5)
         ax.legend()
 

@@ -24,6 +24,10 @@ class Detection:
         if not 0 < false_alarm_probability < 1:
             raise ValueError("false_alarm_probability must be between 0 and 1.")
         self.false_alarm_probability = false_alarm_probability
+        # Threshold depends only on P_F, not on sensing SINR.
+        # Cache it while still allowing callers to change the public setting.
+        self._cached_p_f = false_alarm_probability
+        self._cached_threshold = erfcinv(2 * false_alarm_probability)
         # Set of successed sensing target
         self.sense_suc = []
 
@@ -45,7 +49,12 @@ class Detection:
             raise ValueError("sensing_sinr must be non-negative.")
 
         p_f = self.false_alarm_probability
-        p_d = 0.5 * erfc(erfcinv(2 * p_f) - np.sqrt(sensing_sinr))
+        if p_f != self._cached_p_f:
+            if not 0 < p_f < 1:
+                raise ValueError("false_alarm_probability must be between 0 and 1.")
+            self._cached_threshold = erfcinv(2 * p_f)
+            self._cached_p_f = p_f
+        p_d = 0.5 * erfc(self._cached_threshold - np.sqrt(sensing_sinr))
         return float(np.clip(p_d, 0.0, 1.0))
 
     def detect(self, sensing_sinr, rng=None):

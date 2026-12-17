@@ -77,6 +77,9 @@ class SACAgent:
         )
         self.target_critic_1.load_state_dict(self.critic_1.state_dict())
         self.target_critic_2.load_state_dict(self.critic_2.state_dict())
+        # Target critics are modified only by Polyak averaging.
+        self.target_critic_1.requires_grad_(False)
+        self.target_critic_2.requires_grad_(False)
         self.actor_opt = torch.optim.Adam(self.actor.parameters(), lr=cfg["actor_lr"])
         self.critic_1_opt = torch.optim.Adam(
             self.critic_1.parameters(), lr=cfg["critic_lr"]
@@ -111,7 +114,8 @@ class SACAgent:
         return float(self.log_alpha.detach().exp().item())
 
     def select_action(self, state, *, deterministic=False):
-        with torch.no_grad():
+        # Avoid autograd metadata on environment-only actions.
+        with torch.inference_mode():
             state = torch.as_tensor(
                 state, dtype=torch.float32, device=self.device
             ).unsqueeze(0)
@@ -139,7 +143,7 @@ class SACAgent:
                 self.target_critic_2(next_state, next_action),
             )
             target = reward + self.gamma * (1.0 - terminated) * (
-                next_q - self.alpha * next_logp
+                next_q - self.log_alpha.detach().exp() * next_logp
             )
         loss_1 = F.smooth_l1_loss(self.critic_1(state, action), target)
         loss_2 = F.smooth_l1_loss(self.critic_2(state, action), target)

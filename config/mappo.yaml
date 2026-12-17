@@ -2,13 +2,13 @@ mappo_parameters:
   # 1. Hyperparameters thuật toán MAPPO / PPO
   ppo:
     lr_actor: 3.0e-4                   # Tốc độ học mạng Actor 
-    lr_critic: 5.0e-4                  # Tốc độ học mạng Critic
+    lr_critic: 3.0e-4                  # Tốc độ học mạng Critic
     gamma: 0.99                        # Hệ số chiết khấu phần thưởng (Discount factor gamma = 0.99)
     gae_lambda: 0.95                   # Hệ số GAE lambda = 0.95
     clip_epsilon: 0.2                  # Biên độ PPO clipping epsilon = 0.2
     ppo_epochs: 4                     # Số epoch tối ưu hóa trên buffer mỗi lần cập nhật
-    batch_size: 32                     # Kích thước mỗi mini-batch huấn luyện
-    entropy_coef: 0.0001                 # Trọng số khuyến khích khám phá (Entropy bonus coefficient)
+    batch_size: 64                     # Kích thước mỗi mini-batch huấn luyện
+    entropy_coef: 0.01                 # Trọng số khuyến khích khám phá (Entropy bonus coefficient)
     value_loss_coef: 0.5               # Trọng số hàm mất mát của Critic (Value loss coefficient)
     max_grad_norm: 0.5                 # Ngưỡng cắt gradient chống bùng nổ (Gradient clipping)
     use_clipped_value_loss: false      # Sử dụng clipped value loss để huấn luyện Critic ổn định
@@ -71,9 +71,9 @@ mappo_parameters:
   # ----------------------------------------------------------------------------
   # 6. Linear uncertainty and sensing penalties
   penalties:
-    c1_position: 0.5
-    c2_velocity: 0.5
-    c3_sensing: 0.5
+    c1_position: 1
+    c2_velocity: 1
+    c3_sensing: 1
 
   # ----------------------------------------------------------------------------
   # 7. Ràng buộc chỉ tiêu QoS (QoS Thresholds)
@@ -91,12 +91,12 @@ mappo_parameters:
   # 9. Quản lý quá trình huấn luyện (Training & Rollout Management)
   # ----------------------------------------------------------------------------
   training:
-    total_episodes: 2000             # Tổng số episode huấn luyện MAPPO
+    total_episodes: 5000             # Tổng số episode huấn luyện MAPPO
     episode_length: 100              # T = 100 khe thời gian liên tiếp mỗi episode
     rollout_threads: 1                 # Số môi trường song song (nếu dùng vector env)
     save_interval: 4                   # 4 episode × 100 bước = 40 frame giữa các checkpoint
     update_interval: 1                # Cứ mỗi bao nhiêu episode thì cập nhật
-    log_interval: 10                   # Ghi log kết quả sau mỗi 10 episode
+    log_interval: 1000                   # Ghi log kết quả sau mỗi 10 episode
     device: "cuda"                      # Thiết bị huấn luyện ("cuda" hoặc "cpu")
     seed: 42                           # Random seed cố định để tái lập kết quả
   # Bỏ eval_interval vì không cần thiết, khó đánh giá khi chạy ep dài nên không cần thiết,

@@ -176,6 +176,9 @@ class HierarchicalISACTrainer:
         metrics_path = artifacts.prepare_metrics(resume=self.resume_from is not None)
         mode = manager.prepare_metrics(metrics_path, start)
         history = []
+        sac_updates_per_frame = self.config["hierarchical_parameters"]["sac"].get(
+            "updates_per_frame", 1
+        )
         with metrics_path.open(mode, encoding="utf-8") as stream:
             for episode in range(
                 start, step_budget if step_budget is not None else episodes
@@ -210,19 +213,20 @@ class HierarchicalISACTrainer:
                         sac_ratios(raw, self.env.BWP_slice.shape, self.single_bwp_mode),
                         num_subframes=frame_steps,
                     )
+                    # Fetch the observation once after applying the frame quota.
                     # The last transition of a frame receives the next frame's
                     # actual quota before entering replay, never unlimited caps.
+                    state = self.env.get_dqn_state()
                     if pending is not None:
                         self._store_dqn(
                             pending,
-                            self.env.get_dqn_state(),
+                            state,
                             self.env.budget,
                             global_step,
                             dqn_losses,
                         )
                         pending = None
                     for _ in range(frame_steps):
-                        state = self.env.get_dqn_state()
                         budget = self.env.budget.copy()
                         action = self.contract.dqn_actions(
                             self.dqn_agent.select_action(
@@ -232,7 +236,7 @@ class HierarchicalISACTrainer:
                         output = self.contract.hier_step_result(
                             self.env.step(action), local_dim, global_dim
                         )
-                        _, _, reward, terminated, env_truncated, final_info = output
+                        next_state, _, reward, terminated, env_truncated, final_info = output
                         self._accumulate_float_info(final_info, sums, counts)
                         total_return += reward
                         global_step += 1
@@ -240,14 +244,17 @@ class HierarchicalISACTrainer:
                         truncated = bool(env_truncated or count >= episode_limit)
                         pending = (state, action, reward, terminated, budget)
                         if not final_info["frame_complete"]:
+                            # The step result already contains the next observation.
                             self._store_dqn(
                                 pending,
-                                self.env.get_dqn_state(),
+                                next_state,
                                 self.env.budget,
                                 global_step,
                                 dqn_losses,
                             )
                             pending = None
+                        # The quota stays fixed within a frame.
+                        state = next_state
                         if self.epsilon_decay_unit == "subframe":
                             self.dqn_agent.decay_epsilon()
                         if terminated or truncated:
@@ -259,11 +266,7 @@ class HierarchicalISACTrainer:
                     sr = float(summary["reward"])
                     sac_rewards.append(sr)
                     self.sac_agent.replay_buffer.push(ss, raw, sr, ss_next, terminated)
-                    for _ in range(
-                        self.config["hierarchical_parameters"]["sac"].get(
-                            "updates_per_frame", 1
-                        )
-                    ):
+                    for _ in range(sac_updates_per_frame):
                         sm = self.sac_agent.update()
                         if sm["updated"]:
                             sac_critic_losses.append(sm["sac_critic_loss"])

@@ -760,13 +760,11 @@ class Scenario:
     # =========================================================
     def step_targets(self) -> None:
 
-        for tgt in self.targets:
-
-            noise = self.rng.multivariate_normal(
-                np.zeros(6),
-                self.Q_m
-            )
-
+        # Vectorized draw: factor Q_m once per step instead of once per target.
+        noises = self.rng.multivariate_normal(
+            np.zeros(6), self.Q_m, size=len(self.targets)
+        )
+        for tgt, noise in zip(self.targets, noises):
             state = (
                 self.F @ tgt.state + noise
             )

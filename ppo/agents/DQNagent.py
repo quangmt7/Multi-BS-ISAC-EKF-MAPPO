@@ -24,7 +24,9 @@ class DQNAgent:
         nn.init.orthogonal_(head.weight, gain=gain)
         nn.init.zeros_(head.bias)
         self.q_net = nn.Sequential(backbone, head).to(self.device)
+        # Target network is only used for bootstrapped inference.
         self.target_net = copy.deepcopy(self.q_net).eval()
+        self.target_net.requires_grad_(False)
         self.optimizer = torch.optim.Adam(self.q_net.parameters(), lr=cfg["lr"])
         self.replay_buffer = ReplayBuffer(cfg["replay_capacity"])
         self.gamma = cfg["gamma"]
@@ -37,7 +39,8 @@ class DQNAgent:
         self.update_step = 0
 
     def select_action(self, state, *, budget, bwp_mode=None, deterministic=False):
-        with torch.no_grad():
+        # Action selection does not participate in backpropagation.
+        with torch.inference_mode():
             states = torch.as_tensor(state, dtype=torch.float32, device=self.device)
             q = self.q_net(states).view(-1, self.n_prb, self.num_choices)
             actions, _, _ = self.allocation(

@@ -84,6 +84,9 @@ def evaluate_models(x, y, n_splits=5):
     # Sắp xếp theo thứ tự thời gian ban đầu trước khi gọi hàm này.
     # Không sort theo AoI ở đây nếu dữ liệu là chuỗi thời gian.
     splitter = TimeSeriesSplit(n_splits=n_splits)
+    # Build the splits once and reuse them for every candidate model.
+    splits = list(splitter.split(x))
+    x_column = x.reshape(-1, 1)
     results = []
 
     model_factories = build_models()
@@ -102,8 +105,8 @@ def evaluate_models(x, y, n_splits=5):
 
         # Fit toàn bộ dữ liệu để tính R² và AIC tham khảo
         full_model = factory()
-        full_model.fit(x.reshape(-1, 1), y)
-        full_pred = full_model.predict(x.reshape(-1, 1))
+        full_model.fit(x_column, y)
+        full_pred = full_model.predict(x_column)
 
         rss = float(np.sum((y - full_pred) ** 2))
         n = len(y)
@@ -124,13 +127,15 @@ def evaluate_models(x, y, n_splits=5):
 
     # Đánh giá mô hình bão hòa
     try:
-        errors = []
-
-        for train_idx, test_idx in splitter.split(x):
+        squared_error_sum = 0.0
+        predicted_count = 0
+        for train_idx, test_idx in splits:
             pred = predict_saturation(
                 x[train_idx], y[train_idx], x[test_idx]
             )
-            errors.extend((y[test_idx] - pred).tolist())
+            residuals = y[test_idx] - pred
+            squared_error_sum += float(np.dot(residuals, residuals))
+            predicted_count += residuals.size
 
         params = fit_saturation(x, y)
         full_pred = saturation_model(x, *params)
@@ -141,7 +146,7 @@ def evaluate_models(x, y, n_splits=5):
 
         results.append({
             "Model": "Exponential saturation",
-            "CV_RMSE": float(np.sqrt(np.mean(np.square(errors)))),
+            "CV_RMSE": float(np.sqrt(squared_error_sum / predicted_count)),
             "Train_RMSE": float(np.sqrt(mean_squared_error(y, full_pred))),
             "Train_R2": float(r2_score(y, full_pred)),
             "AIC_approx": float(aic),
@@ -193,7 +198,6 @@ def analyze_relationship(x, y, label, save_dir="results/fit_analysis"):
     y_plot = predict_model(best_name, best_model, x_plot)
 
     # Vẽ scatter theo AoI để quan sát quan hệ giữa hai đại lượng
-    order = np.argsort(x)
 
     plt.figure(figsize=(9, 5))
     plt.scatter(x, y, s=10, alpha=0.18, label="Observed data")

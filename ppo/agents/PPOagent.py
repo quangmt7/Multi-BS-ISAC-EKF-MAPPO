@@ -45,8 +45,10 @@ class MAPPOAgent:
             )
             return float(self.criticnetwork(state.unsqueeze(0)).item())
 
-    def compute_gae(self, buffer):
-        data = buffer.get(self.device)
+    def compute_gae(self, buffer, *, _data=None):
+        # Accept already materialized rollout tensors during update().
+        # Standalone compute_gae(buffer) retains its original API.
+        data = buffer.get(self.device) if _data is None else _data
         rewards, terminated, truncated, values, next_values = data[4:]
         advantages = torch.zeros_like(rewards)
         gae = torch.zeros((), device=self.device)
@@ -69,8 +71,10 @@ class MAPPOAgent:
                 group["lr"] = fraction * self.ppo[key]
 
     def update(self, buffer):
-        advantages, returns = self.compute_gae(buffer)
-        obs, states, actions, old_logp, _, _, _, _, _ = buffer.get(self.device)
+        # Convert the rollout from NumPy to Torch only once per PPO update.
+        data = buffer.get(self.device)
+        advantages, returns = self.compute_gae(buffer, _data=data)
+        obs, states, actions, old_logp = data[:4]
         t, b = obs.shape[:2]
         obs, actions, old_logp = (
             obs.reshape(t * b, -1),
