@@ -363,14 +363,9 @@ def run_comparison(
 def render_summary(summary, output):
     import matplotlib.pyplot as plt
 
-    for metric in (
-        "qos_eMBB_rate",
-        "qos_URLLC_rate",
-        "pos_error_mean_m",
-        "aoi_mean",
-        "energy_cost",
-        "terminal_failure",
-    ):
+    # One chart per evaluated metric; episode_length is fixed by the run, not
+    # by the policy, so it is not a comparison criterion.
+    for metric in (m for m in METRICS if m != "episode_length"):
         values = [summary[name][metric]["mean"] for name in METHODS]
         errors = [
             0.0
