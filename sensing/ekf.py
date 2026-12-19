@@ -38,6 +38,10 @@ class EKF:
 
         self.u_pos = np.full(self.num_target, np.trace(self.p_diag_init[:3, :3]))
         self.u_vel = np.full(self.num_target, np.trace(self.p_diag_init[3:, 3:]))
+        # NIS is for the latest measurement update after prediction.
+        # NaN / 0 DOF means no valid measurement update in this step.
+        self.last_nis = np.full(self.num_target, np.nan, dtype=float)
+        self.last_nis_dof = np.zeros(self.num_target, dtype=np.int32)
 
         self.F = np.array([
             [1, 0, 0, dt, 0, 0],
@@ -71,12 +75,16 @@ class EKF:
         self.u_vel = np.full(
             self.num_target, np.trace(self.p_diag_init[3:, 3:]), dtype=float
         )
+        self.last_nis.fill(np.nan)
+        self.last_nis_dof.fill(0)
     def predict(self, target_id):
         """
         Perform EKF prediction for one target.
         Argument:
             target_id (int) : id of the target
         """
+        self.last_nis[target_id] = np.nan
+        self.last_nis_dof[target_id] = 0
         state = self.state_list[target_id]
         covariance = self.covariance_list[target_id]
         predicted_state = self.F @ state
@@ -165,6 +173,8 @@ class EKF:
         If there is no measurement -> no update
         If there is at least one measurement -> update
         """
+        self.last_nis[target_id] = np.nan
+        self.last_nis_dof[target_id] = 0
         if not measurements:
             return
 
@@ -217,6 +227,12 @@ class EKF:
         S = (H_batch @ covariance @ H_batch.T + R_batch)
         S = 0.5 * (S + S.T)
 
+        # Normalized Innovation Squared: nu.T @ S^{-1} @ nu.
+        # Reuse the existing pre-update innovation and S; no matrix inverse.
+        # The batch contains one range/azimuth/elevation triplet per BS.
+        whitened_innovation = np.linalg.solve(S, innovation)
+        nis_value = float(innovation @ whitened_innovation)
+
         # Kalman gain
         K = np.linalg.solve(S.T, (covariance @ H_batch.T).T).T
 
@@ -233,11 +249,27 @@ class EKF:
         updated_covariance = 0.5 * (updated_covariance + updated_covariance.T)
         self.state_list[target_id] = updated_state
         self.covariance_list[target_id] = updated_covariance
+        self.last_nis[target_id] = nis_value
+        self.last_nis_dof[target_id] = innovation.size
         self.u_pos[target_id] = updated_covariance[0][0] + updated_covariance[1][1] + \
                                 updated_covariance[2][2]
         self.u_vel[target_id] = updated_covariance[3][3] + updated_covariance[4][4] + \
                                 updated_covariance[5][5]
         #print(len(measurements))
+
+    def get_nis(self):
+        """Return latest NIS, measurement degrees of freedom, and NIS/DOF.
+
+        Missing measurement updates have NIS=NaN, DOF=0 and normalized=NaN.
+        For a calibrated filter, NIS/DOF has an expected value near 1
+        over many valid updates (not necessarily in any single update).
+        """
+        nis = self.last_nis.reshape(self.target_shape).copy()
+        dof = self.last_nis_dof.reshape(self.target_shape).copy()
+        normalized = np.divide(
+            nis, dof, out=np.full(nis.shape, np.nan, dtype=float), where=dof > 0
+        )
+        return nis, dof, normalized
 
     def get_uncer(self):
         """
