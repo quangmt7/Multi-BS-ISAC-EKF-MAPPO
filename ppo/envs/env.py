@@ -410,16 +410,80 @@ class BaseISACEnv(ABC):
         self.prb.append(float(x_s.sum() / (self.num_bs * self.total_prb)))
         self.power.append(float(np.sum(x_s * self.pEach[None, :, None, None]) / (self.num_bs * self.p_max)))
         posterior = np.asarray(self.ekf_common.state_list)
-        pos_error = np.linalg.norm(posterior[:, :3] - self.target_states[:, :3], axis=1)
-        vel_error = np.linalg.norm(posterior[:, 3:] - self.target_states[:, 3:], axis=1)
+        pos_residual = posterior[:, :3] - self.target_states[:, :3]
+        vel_residual = posterior[:, 3:6] - self.target_states[:, 3:6]
+        pos_error_sq = np.einsum("ij,ij->i", pos_residual, pos_residual)
+        vel_error_sq = np.einsum("ij,ij->i", vel_residual, vel_residual)
+        pos_error = np.sqrt(pos_error_sq)
+        vel_error = np.sqrt(vel_error_sq)
+        # RMSE is sqrt(mean squared Euclidean error), not mean Euclidean error.
+        pos_rmse = float(np.sqrt(np.mean(pos_error_sq)))
+        vel_rmse = float(np.sqrt(np.mean(vel_error_sq)))
+        # Each target's velocity block is a 3x3 covariance. NEES compares
+        # true velocity error with its predicted posterior covariance.
+        # Keep undefined NEES explicitly missing for singular covariances.
+        vel_nees = np.full(self.num_targets, np.nan, dtype=float)
+        vel_cov_trace = np.zeros(self.num_targets, dtype=float)
+        for m, P in enumerate(self.ekf_common.covariance_list):
+            P_vv = np.asarray(P, dtype=float)[3:6, 3:6]
+            P_vv = 0.5 * (P_vv + P_vv.T)
+            vel_cov_trace[m] = np.trace(P_vv)
+            if np.isfinite(P_vv).all():
+                try:
+                    # Reject non-positive-definite P instead of hiding a failure.
+                    np.linalg.cholesky(P_vv)
+                    vel_nees[m] = float(vel_residual[m] @ np.linalg.solve(P_vv, vel_residual[m]))
+                except np.linalg.LinAlgError:
+                    pass
+        finite_nees = np.isfinite(vel_nees)
+        mean_vel_nees = float(vel_nees[finite_nees].mean()) if finite_nees.any() else float("nan")
         lost = bool(np.mean(u_pos > self.u_pos_max) > .5 or np.mean(u_vel > self.u_vel_max) > .5)
         embb_qos = self.qos_served_ues[:self.num_embb][self.ue_mask[:self.num_embb]]
         urllc_qos = self.qos_served_ues[self.num_embb:][self.ue_mask[self.num_embb:]]
+        # NIS is computed by EKF with the same pre-update innovation and S.
+        # Exclude targets without a valid measurement (NaN, DOF=0).
+        nis_by_target, nis_dof_by_target, normalized_nis_by_target = self.ekf_common.get_nis()
+        nis_by_target = np.asarray(nis_by_target, dtype=float).ravel()
+        nis_dof_by_target = np.asarray(nis_dof_by_target, dtype=np.int64).ravel()
+        normalized_nis_by_target = np.asarray(normalized_nis_by_target, dtype=float).ravel()
+        nis_valid = (nis_dof_by_target > 0) & np.isfinite(nis_by_target)
+        nis_count = int(nis_valid.sum())
+        nis_sum = float(nis_by_target[nis_valid].sum())
+        nis_dof_sum = int(nis_dof_by_target[nis_valid].sum())
+        nis_mean = float(nis_sum / nis_count) if nis_count else float("nan")
+        # Pooled normalized NIS weights each measurement dimension equally.
+        nis_normalized_mean = (
+            float(nis_sum / nis_dof_sum) if nis_dof_sum else float("nan")
+        )
+        nis_target_normalized_mean = (
+            float(normalized_nis_by_target[nis_valid].mean())
+            if nis_count else float("nan")
+        )
         info = {
             "step": self.current_step, "time_seconds": self.current_step * self.slot_duration,
             "target_pos_mean_m": float(np.mean(np.linalg.norm(self.target_states[:, :3], axis=1))),
             "target_speed_mean_mps": float(np.mean(np.linalg.norm(self.target_states[:, 3:], axis=1))),
             "pos_error_mean_m": float(np.mean(pos_error)), "vel_error_mean_mps": float(np.mean(vel_error)),
+            # Independent diagnostics. Mean Euclidean errors above stay unchanged.
+            "pos_rmse_m": pos_rmse, "vel_rmse_mps": vel_rmse,
+            # Pool squared errors and counts across steps BEFORE taking sqrt
+            # to get a genuine episode or held-out RMSE.
+            "pos_error_sq_sum_m2": float(pos_error_sq.sum()),
+            "vel_error_sq_sum_m2ps2": float(vel_error_sq.sum()),
+            "tracking_error_count": int(self.num_targets),
+            "vel_nees_mean": mean_vel_nees,
+            "vel_nees_valid_count": int(finite_nees.sum()),
+            "nis_mean": nis_mean,
+            "nis_normalized_mean": nis_normalized_mean,
+            "nis_target_normalized_mean": nis_target_normalized_mean,
+            "nis_valid_count": nis_count,
+            # Sum these values across steps/episodes before taking their ratio.
+            "nis_sum": nis_sum,
+            "nis_dof_sum": nis_dof_sum,
+            "vel_cov_trace_mean_m2ps2": float(vel_cov_trace.mean()),
+            "vel_uncertainty_std_mean_mps": float(np.sqrt(np.maximum(vel_cov_trace, 0.0)).mean()),
+            "sensing_detected_pairs": int(self.detect_mask.sum()),
+            "sensing_targets_detected": int(self.detect_mask.any(axis=0).sum()),
             "aoi_mean": float(np.mean(self.aoi)), "u_pos_mean": float(np.mean(u_pos)),
             "u_vel_mean": float(np.mean(u_vel)), "lost_target": lost,
             "num_served_ues": float(np.count_nonzero(x_c.sum(axis=(0, 1, 4))[self.ue_mask])),
