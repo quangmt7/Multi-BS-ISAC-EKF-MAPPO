@@ -1,10 +1,13 @@
 """Train and evaluate the three allocation methods on paired scenario seeds."""
 
+from datetime import datetime
 from pathlib import Path
 import argparse
 import copy
 import json
+import shutil
 import subprocess
+import sys
 import numpy as np
 import torch
 from scipy.stats import t as student_t
@@ -170,7 +173,48 @@ def summarize(records):
     return summary
 
 
-def run_comparison(config, *, episodes, steps, seeds, eval_seeds, output_dir):
+def _training_section(config, method):
+    """Return the training/timescale block that owns a method's episode budget."""
+    if method == "mappo":
+        return config["mappo_parameters"]["training"]
+    hier = config["hierarchical_parameters"]
+    return hier.get("training", hier["timescale"])
+
+
+def _latest_checkpoint(run_dir):
+    """Newest ``episode_XXXXXX.pt`` saved by a method's trainer, or None."""
+    found = sorted(Path(run_dir).glob("checkpoints/*/episode_*.pt"))
+    return found[-1] if found else None
+
+
+def _full_history(run_dir):
+    """All training records of a method, including episodes before a resume."""
+    paths = sorted(Path(run_dir).glob("metrics/*.jsonl"))
+    if len(paths) != 1:
+        raise FileNotFoundError(f"Expected one metrics file in {run_dir}/metrics")
+    with paths[0].open(encoding="utf-8") as stream:
+        return [json.loads(line) for line in stream if line.strip()]
+
+
+def run_comparison(
+    config,
+    *,
+    episodes,
+    steps,
+    seeds,
+    eval_seeds,
+    output_dir,
+    log_interval=1,
+    resume=False,
+):
+    """Train every method, then evaluate the frozen policies on held-out seeds.
+
+    ``episodes=None`` keeps each method's own ``total_episodes`` from config
+    (compare trained models, not equal training budgets); an integer forces the
+    same number of episodes on every method. ``resume=True`` reuses an existing
+    output directory: each method continues from its newest checkpoint (a
+    finished method only reloads its final policy) before evaluation.
+    """
     if (
         not seeds
         or not eval_seeds
@@ -185,24 +229,35 @@ def run_comparison(config, *, episodes, steps, seeds, eval_seeds, output_dir):
         for v in (*seeds, *eval_seeds)
     ):
         raise ValueError("Seeds must be integers in [0,2**32)")
-    if episodes <= 0 or steps <= 0:
+    if (episodes is not None and episodes <= 0) or steps <= 0:
         raise ValueError("episodes and steps must be positive")
+    if log_interval <= 0:
+        raise ValueError("log_interval must be positive")
     output = Path(output_dir)
-    if output.exists() and any(output.iterdir()):
+    if not resume and output.exists() and any(output.iterdir()):
         raise FileExistsError(
-            "Comparison output directory is not empty; choose a new directory"
+            "Comparison output directory is not empty; choose a new directory "
+            "or pass --resume to continue it"
         )
     output.mkdir(parents=True, exist_ok=True)
     base = copy.deepcopy(config)
     base["comparison_seeds"] = dict(training=list(seeds), evaluation=list(eval_seeds))
     base["system_parameters"]["simulation"]["num_slots_per_episode"] = steps
-    base["mappo_parameters"]["training"].update(
-        total_episodes=episodes, episode_length=steps, total_steps=episodes * steps
-    )
-    hier = base["hierarchical_parameters"]
-    hier.get("training", hier["timescale"]).update(
-        total_episodes=episodes, episode_length=steps, total_steps=episodes * steps
-    )
+    training_episodes = {}
+    for method in METHODS:
+        section = _training_section(base, method)
+        if episodes is not None:
+            section["total_episodes"] = episodes
+        method_episodes = int(section["total_episodes"])
+        if method_episodes <= 0:
+            raise ValueError(f"{method} total_episodes must be positive")
+        section.update(
+            episode_length=steps,
+            total_steps=method_episodes * steps,
+            log_interval=log_interval,
+        )
+        training_episodes[method] = method_episodes
+    base["comparison_training_episodes"] = dict(training_episodes)
     records = []
     for seed in seeds:
         for method in METHODS:
@@ -212,10 +267,23 @@ def run_comparison(config, *, episodes, steps, seeds, eval_seeds, output_dir):
                 "training", cfg["hierarchical_parameters"]["timescale"]
             )["seed"] = seed
             run_dir = output / f"seed_{seed}" / method
+            print(
+                f"\n=== [{datetime.now():%d/%m %H:%M:%S}] seed={seed} method={method}: "
+                f"train {training_episodes[method]} episodes x {steps} steps ===",
+                flush=True,
+            )
+            resume_from = _latest_checkpoint(run_dir) if resume else None
+            if resume_from is not None:
+                print(f"    resuming from {resume_from}", flush=True)
+            elif resume and run_dir.exists():
+                # Partial output without any checkpoint cannot be continued.
+                print(f"    no checkpoint in {run_dir}; restarting this method", flush=True)
+                shutil.rmtree(run_dir)
             if method == "mappo":
-                trainer = MAPPOTrainer(cfg, output_dir=run_dir)
-                training_history = trainer.run()
+                trainer = MAPPOTrainer(cfg, output_dir=run_dir, resume_from=resume_from)
+                trainer.run()
                 agents = trainer.agent
+                training_history = _full_history(run_dir)
                 updates = {
                     "ppo_rollout_updates": sum(
                         "policy_loss" in ep for ep in training_history
@@ -226,9 +294,11 @@ def run_comparison(config, *, episodes, steps, seeds, eval_seeds, output_dir):
                     cfg,
                     output_dir=run_dir,
                     single_bwp_mode=method.endswith("single_bwp"),
+                    resume_from=resume_from,
                 )
-                training_history = trainer.run()
+                trainer.run()
                 agents = (trainer.sac_agent, trainer.dqn_agent)
+                training_history = _full_history(run_dir)
                 updates = dict(
                     sac_actor=sum(
                         ep["episode_sac_actor_updates"] for ep in training_history
@@ -236,6 +306,11 @@ def run_comparison(config, *, episodes, steps, seeds, eval_seeds, output_dir):
                     sac_critic=trainer.sac_agent.update_step,
                     dqn=trainer.dqn_agent.update_step,
                 )
+            print(
+                f"=== [{datetime.now():%d/%m %H:%M:%S}] seed={seed} method={method}: "
+                f"training done, evaluating on seeds {list(eval_seeds)} ===",
+                flush=True,
+            )
             for row in evaluate(cfg, method, agents, eval_seeds, steps):
                 records.append(
                     dict(
@@ -313,17 +388,40 @@ def render_summary(summary, output):
 
 
 def main(argv=None):
+    # Vietnamese warnings from the trainers must not crash a multi-day run when
+    # the console or a pipe uses a legacy Windows code page.
+    for stream in (sys.stdout, sys.stderr):
+        if callable(getattr(stream, "reconfigure", None)):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(
         description="Train and evaluate MAPPO, hierarchical multi/single BWP"
     )
     parser.add_argument("--config-dir", type=Path, default=root / "config")
-    parser.add_argument("--episodes", type=int, default=1)
+    parser.add_argument(
+        "--episodes",
+        type=int,
+        default=None,
+        help="Same episode count for every method; omit to use each method's "
+        "total_episodes from config",
+    )
     parser.add_argument("--episode-length", type=int, default=100)
     parser.add_argument("--seeds", type=int, nargs="+", default=[42])
     parser.add_argument("--eval-seeds", type=int, nargs="+", default=[1042, 1043])
     parser.add_argument(
+        "--log-interval",
+        type=int,
+        default=1,
+        help="Print a training line every N episodes for every method",
+    )
+    parser.add_argument(
         "--output-dir", type=Path, default=root / "results" / "comparison"
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Continue an interrupted comparison in --output-dir from each "
+        "method's newest checkpoint",
     )
     args = parser.parse_args(argv)
     config = ProjectConfig.from_directory(args.config_dir, mode="hierarchical").data
@@ -334,4 +432,7 @@ def main(argv=None):
         seeds=args.seeds,
         eval_seeds=args.eval_seeds,
         output_dir=args.output_dir,
+        log_interval=args.log_interval,
+        resume=args.resume,
     )
+    print(f"Comparison results saved to {args.output_dir}", flush=True)
