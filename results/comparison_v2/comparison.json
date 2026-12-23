@@ -1,0 +1,969 @@
+{
+  "config": {
+    "system_parameters": {
+      "num_bs": 6,
+      "num_embb": 5,
+      "num_urllc": 5,
+      "num_ue_1embb": 5,
+      "num_ue_1urllc": 5,
+      "num_sensing_slices": 4,
+      "num_target": 5,
+      "bwp": [
+        1,
+        2
+      ],
+      "nPrb": [
+        40,
+        20
+      ],
+      "pEach": [
+        5,
+        5
+      ],
+      "cost_gb": 2,
+      "urllc_packet_size_bits": 256,
+      "fStart": [
+        0,
+        11
+      ],
+      "oleF": 1,
+      "carrier_frequency_ghz": 3.5,
+      "prbBW": 180.0,
+      "slot_duration_ms": 1.0,
+      "noise_psd_dbm_hz": -174.0,
+      "noise_figure_db": 7.0,
+      "noise_power_per_prb_dbm": -114.45,
+      "noise_power_per_prb_watt": 3.59e-15,
+      "cost_switch_c": 1.0,
+      "cost_switch_s": 1.0,
+      "pa_eff": 1.0,
+      "dt": 0.001,
+      "channel_and_interference": {
+        "pathloss_model": "3gpp_macro",
+        "pathloss_const_db": 128.1,
+        "pathloss_exponent_comm": 37.6,
+        "pathloss_exponent_sensing": 2.0,
+        "shadowing_std_db": 6.0,
+        "target_rcs_sqm": [
+          1.0,
+          1.2
+        ],
+        "Km": [
+          0.2,
+          0.4
+        ],
+        "CNR_ref": 0.0,
+        "clutter_alpha": 2.5,
+        "d_ref": 100.0,
+        "num_antennas_bs": 64,
+        "antenna_element_gain_dbi": 0.0,
+        "antenna_element_gain_linear": 1.0,
+        "antenna_gain_tx_dbi": 18.0,
+        "antenna_gain_rx_dbi": 18.0,
+        "antenna_gain_tx_linear": 63.1,
+        "antenna_gain_rx_linear": 63.1,
+        "beam_pattern_q": 2.0,
+        "c2s_leakage_eta0": 1e-10,
+        "c2s_leakage_alpha": 1.0,
+        "ibi_coupling_eta": 1e-05
+      },
+      "ue_parameters": {
+        "num_antennas": 1,
+        "antenna_gain_rx_dbi": 0.0,
+        "antenna_gain_rx_linear": 1.0,
+        "noise_figure_db": 7.0,
+        "height_m": 1.5,
+        "min_distance_to_bs_m": 10.0,
+        "traffic_model": "full_buffer"
+      },
+      "sinr": {
+        "gamma_0_db": 10.0,
+        "gamma_0_linear": 10.0,
+        "gamma_c_min_db": 7.7,
+        "gamma_c_min_linear": 5.88,
+        "gamma_s_min_db": 7.7,
+        "gamma_s_min_linear": 5.95,
+        "gamma_c_target_db": 15.0,
+        "gamma_s_target_db": 10.0
+      },
+      "scenario": {
+        "area_size_x_m": 500.0,
+        "area_size_y_m": 500.0,
+        "area_size_z_m": 100.0,
+        "bs_height_m": 25.0,
+        "ue_height_m": 1.5,
+        "target_height_min_m": 10.0,
+        "target_height_max_m": 50.0,
+        "mobility_scenario": "medium",
+        "target_velocity_min_mps": 0.0,
+        "target_velocity_max_mps": 60.0
+      },
+      "simulation": {
+        "num_slots_per_episode": 100,
+        "num_subframes_per_frame": 10
+      },
+      "requirements": {
+        "min_ue_rate_mbps": 1.0,
+        "max_ue_delay": 1.0,
+        "min_sensing_success_prob": 0.5,
+        "min_detection_prob": 0.5,
+        "max_prob_false_alarm": 0.0001
+      }
+    },
+    "ekf_parameters": {
+      "state_dim": 6,
+      "measurement_dim": 3,
+      "dt": 0.001,
+      "motion_model": "constant_velocity",
+      "process_noise": {
+        "continuous_noise_spectral_density": 0.4
+      },
+      "initial_covariance": {
+        "p_pos_init": 4.0,
+        "p_vel_init": 4.0,
+        "p_diag_init": [
+          4.0,
+          4.0,
+          4.0,
+          4.0,
+          4.0,
+          4.0
+        ]
+      },
+      "measurement_noise": {
+        "sigma_range_0": 2.5,
+        "sigma_azimuth_0_rad": 0.01745,
+        "sigma_elevation_0_rad": 0.01745,
+        "gamma_0_db": 10.0,
+        "gamma_0_linear": 10.0,
+        "aperture": {
+          "d_ap_theta_ratio": [
+            0.8,
+            1.0,
+            1.2
+          ],
+          "d_ap_phi_ratio": [
+            0.8,
+            1.0,
+            1.2
+          ]
+        },
+        "min_range_variance": 0.0001,
+        "max_range_variance": 10000.0,
+        "min_angle_variance": 1e-06,
+        "max_angle_variance": 100.0
+      },
+      "detection": {
+        "prob_false_alarm": 0.0001
+      },
+      "uncertainty_limits": {
+        "u_pos_max": 25.0,
+        "u_vel_max": 25.0
+      },
+      "fusion": {
+        "method": "batch_matrix",
+        "allow_empty_update": false
+      }
+    },
+    "mappo_parameters": {
+      "ppo": {
+        "lr_actor": 0.0003,
+        "lr_critic": 0.0003,
+        "gamma": 0.99,
+        "gae_lambda": 0.95,
+        "clip_epsilon": 0.2,
+        "ppo_epochs": 4,
+        "batch_size": 64,
+        "entropy_coef": 0.01,
+        "value_loss_coef": 0.5,
+        "max_grad_norm": 0.5,
+        "use_clipped_value_loss": false,
+        "use_huber_loss": false,
+        "huber_delta": 10.0,
+        "use_linear_lr_decay": false
+      },
+      "action_space": {
+        "power_action_type": "fixed"
+      },
+      "network": {
+        "actor": {
+          "hidden_dims": [
+            256,
+            256
+          ],
+          "activation": "tanh",
+          "use_layer_norm": true,
+          "orthogonal_init": true,
+          "gain": 0.01
+        },
+        "critic": {
+          "hidden_dims": [
+            256,
+            128
+          ],
+          "activation": "tanh",
+          "use_layer_norm": true,
+          "orthogonal_init": true,
+          "gain": 1.0
+        }
+      },
+      "reward_weights": {
+        "alpha_aoi": 0.25,
+        "beta_uncertainty": 0.25,
+        "gamma_power": 0.25,
+        "lambda_service": 0.25
+      },
+      "reward_shaping": {
+        "k_aoi": 0.5,
+        "k_uncertainty": 0.5,
+        "k_service": 0.5
+      },
+      "normalization": {
+        "a_max": 20.0,
+        "u_pos_max": 50.0,
+        "u_vel_max": 50.0,
+        "p_max_watt": 3.162
+      },
+      "penalties": {
+        "c1_position": 1,
+        "c2_velocity": 1,
+        "c3_sensing": 1
+      },
+      "qos_constraints": {
+        "r_min_ue_mbps": 1.0,
+        "min_sensing_success_prob": 0.5
+      },
+      "training": {
+        "total_episodes": 5000,
+        "episode_length": 100,
+        "rollout_threads": 1,
+        "save_interval": 4,
+        "update_interval": 1,
+        "log_interval": 1,
+        "device": "cuda",
+        "seed": 42,
+        "total_steps": 500000
+      }
+    },
+    "hierarchical_parameters": {
+      "timescale": {
+        "subframes_per_frame": 10,
+        "total_episodes": 14000,
+        "episode_length": 100,
+        "save_interval": 1000,
+        "log_interval": 1,
+        "seed": 42,
+        "device": "cuda",
+        "total_steps": 1400000
+      },
+      "sac": {
+        "actor_lr": 0.0003,
+        "critic_lr": 0.0003,
+        "alpha_lr": 0.0003,
+        "gamma": 0.99,
+        "tau": 0.005,
+        "init_alpha": 0.2,
+        "batch_size": 128,
+        "policy_delay": 2,
+        "replay_capacity": 10000,
+        "hidden_dims": [
+          128,
+          128
+        ],
+        "grad_clip": 5.0,
+        "warmup_steps": 1000
+      },
+      "dqn": {
+        "lr": 0.0005,
+        "gamma": 0.99,
+        "epsilon_start": 1.0,
+        "epsilon_min": 0.05,
+        "epsilon_decay_unit": "episode",
+        "epsilon_decay": 0.995,
+        "target_update_freq": 50,
+        "batch_size": 128,
+        "replay_capacity": 50000,
+        "hidden_dims": [
+          512,
+          512
+        ],
+        "grad_clip": 1.0,
+        "warmup_steps": 500
+      },
+      "reward_weights": {
+        "sac": {
+          "alpha": 0.25,
+          "beta": 0.5,
+          "gamma": 0.15,
+          "lambda_qos": 0.3
+        },
+        "dqn": {
+          "alpha": 0.3,
+          "beta": 0.4,
+          "gamma": 0.15,
+          "lambda_qos": 0.2,
+          "k1": 1.0,
+          "k2": 1.0,
+          "k3": 1.0
+        }
+      }
+    },
+    "comparison_seeds": {
+      "training": [
+        42
+      ],
+      "evaluation": [
+        1042,
+        1043
+      ]
+    },
+    "comparison_training_episodes": {
+      "mappo": 5000,
+      "hierarchical": 14000,
+      "hierarchical_single_bwp": 14000
+    }
+  },
+  "commit": "58de567b241229ef06276a15aa513260205bb453",
+  "dirty": true,
+  "torch_version": "2.11.0+cu128",
+  "training_seeds": [
+    42
+  ],
+  "evaluation_seeds": [
+    1042,
+    1043
+  ],
+  "records": [
+    {
+      "mean_embb_rate_mbps": 7.202905139923096,
+      "qos_eMBB_rate": 0.47759999999999964,
+      "qos_URLLC_rate": 0.32519999999999993,
+      "qos_satisfaction_rate": 0.4013999999999999,
+      "sensing_success_prob_mean": 0.3033208189143414,
+      "mean_urllc_latency_ms": 1.9107611548556431,
+      "aoi_mean": 3.8624999999999994,
+      "pos_error_mean_m": 0.6786126576077833,
+      "vel_error_mean_mps": 3.8548441151561916,
+      "u_pos_mean": 1.4529351104795933,
+      "u_vel_mean": 10.202665615081788,
+      "energy_cost": 0.0017811499999999983,
+      "switch_cost": 25.62,
+      "guardband_cost": 12.0,
+      "conditional_pcrb_pos": 1.4553807568952326,
+      "conditional_pcrb_vel": 10.210273192781207,
+      "vel_uncertainty_std_mean_mps": 3.113955519948238,
+      "pos_rmse_m": 1.0996621978999357,
+      "vel_rmse_mps": 7.576990195851002,
+      "vel_nees_mean": 126.16756680055397,
+      "nis_normalized_mean": 4.69560104962641,
+      "episode_length": 100,
+      "terminal_failure": 0.0,
+      "eval_seed": 1042,
+      "urllc_completed_packets": 1143,
+      "method": "mappo",
+      "train_seed": 42,
+      "training_steps": 500000,
+      "training_updates": {
+        "ppo_rollout_updates": 5000
+      }
+    },
+    {
+      "mean_embb_rate_mbps": 7.668881373405457,
+      "qos_eMBB_rate": 0.5324000000000004,
+      "qos_URLLC_rate": 0.29199999999999987,
+      "qos_satisfaction_rate": 0.4121999999999999,
+      "sensing_success_prob_mean": 0.31533675138258543,
+      "mean_urllc_latency_ms": 2.0924214417744915,
+      "aoi_mean": 3.194500000000001,
+      "pos_error_mean_m": 0.45862308537791985,
+      "vel_error_mean_mps": 2.4156256671180767,
+      "u_pos_mean": 1.0097335276007653,
+      "u_vel_mean": 10.132756900787353,
+      "energy_cost": 0.0017626499999999986,
+      "switch_cost": 27.38,
+      "guardband_cost": 12.0,
+      "conditional_pcrb_pos": 1.0106538440844715,
+      "conditional_pcrb_vel": 10.135249747103476,
+      "vel_uncertainty_std_mean_mps": 3.1112002986781273,
+      "pos_rmse_m": 0.766939571874553,
+      "vel_rmse_mps": 2.62074543722216,
+      "vel_nees_mean": 2.2406172920227916,
+      "nis_normalized_mean": 0.9596857055119978,
+      "episode_length": 100,
+      "terminal_failure": 0.0,
+      "eval_seed": 1043,
+      "urllc_completed_packets": 1082,
+      "method": "mappo",
+      "train_seed": 42,
+      "training_steps": 500000,
+      "training_updates": {
+        "ppo_rollout_updates": 5000
+      }
+    },
+    {
+      "mean_embb_rate_mbps": 4.0285605978965755,
+      "qos_eMBB_rate": 0.6779999999999999,
+      "qos_URLLC_rate": 0.7432000000000001,
+      "qos_satisfaction_rate": 0.7105999999999998,
+      "sensing_success_prob_mean": 0.4472757831331196,
+      "mean_urllc_latency_ms": 1.1799242424242424,
+      "aoi_mean": 1.5234999999999999,
+      "pos_error_mean_m": 0.3805140747969809,
+      "vel_error_mean_mps": 3.256497011177714,
+      "u_pos_mean": 0.616409741640091,
+      "u_vel_mean": 9.444240250587463,
+      "energy_cost": 0.0016989500000000003,
+      "switch_cost": 1.81,
+      "guardband_cost": 12.0,
+      "conditional_pcrb_pos": 0.6166357701491235,
+      "conditional_pcrb_vel": 9.448848705793985,
+      "vel_uncertainty_std_mean_mps": 2.9700610114638937,
+      "pos_rmse_m": 0.7146604843921974,
+      "vel_rmse_mps": 6.578702081623886,
+      "vel_nees_mean": 69.72638476898801,
+      "nis_normalized_mean": 3.4836452715141157,
+      "episode_length": 100,
+      "terminal_failure": 0.0,
+      "eval_seed": 1042,
+      "urllc_completed_packets": 2112,
+      "method": "hierarchical",
+      "train_seed": 42,
+      "training_steps": 1400000,
+      "training_updates": {
+        "sac_actor": 69500,
+        "sac_critic": 139001,
+        "dqn": 1399501
+      }
+    },
+    {
+      "mean_embb_rate_mbps": 4.139489181041718,
+      "qos_eMBB_rate": 0.6923999999999999,
+      "qos_URLLC_rate": 0.7543999999999998,
+      "qos_satisfaction_rate": 0.7234000000000005,
+      "sensing_success_prob_mean": 0.4632391804248953,
+      "mean_urllc_latency_ms": 1.1734837799717912,
+      "aoi_mean": 1.474,
+      "pos_error_mean_m": 0.3413534152021396,
+      "vel_error_mean_mps": 2.267269386041853,
+      "u_pos_mean": 0.42111497566103934,
+      "u_vel_mean": 9.56213701248169,
+      "energy_cost": 0.001710649999999999,
+      "switch_cost": 1.94,
+      "guardband_cost": 12.0,
+      "conditional_pcrb_pos": 0.42165147900742367,
+      "conditional_pcrb_vel": 9.561028956084007,
+      "vel_uncertainty_std_mean_mps": 2.999860343074368,
+      "pos_rmse_m": 0.5934440670058038,
+      "vel_rmse_mps": 2.504629874551894,
+      "vel_nees_mean": 2.107874516387594,
+      "nis_normalized_mean": 0.9692968106890372,
+      "episode_length": 100,
+      "terminal_failure": 0.0,
+      "eval_seed": 1043,
+      "urllc_completed_packets": 2127,
+      "method": "hierarchical",
+      "train_seed": 42,
+      "training_steps": 1400000,
+      "training_updates": {
+        "sac_actor": 69500,
+        "sac_critic": 139001,
+        "dqn": 1399501
+      }
+    },
+    {
+      "mean_embb_rate_mbps": 1.490519775748253,
+      "qos_eMBB_rate": 0.15040000000000003,
+      "qos_URLLC_rate": 0.2367999999999996,
+      "qos_satisfaction_rate": 0.19359999999999963,
+      "sensing_success_prob_mean": 0.2226701695108506,
+      "mean_urllc_latency_ms": 1.0067114093959733,
+      "aoi_mean": 17.708999999999993,
+      "pos_error_mean_m": 1.5303602862360142,
+      "vel_error_mean_mps": 3.618491178244923,
+      "u_pos_mean": 5.049689524173736,
+      "u_vel_mean": 10.827506322860717,
+      "energy_cost": 0.000669999999999999,
+      "switch_cost": 0.51,
+      "guardband_cost": 12.0,
+      "conditional_pcrb_pos": 5.048536715760448,
+      "conditional_pcrb_vel": 10.830652542382598,
+      "vel_uncertainty_std_mean_mps": 3.221634644747383,
+      "pos_rmse_m": 2.048619077958082,
+      "vel_rmse_mps": 7.1313755689289176,
+      "vel_nees_mean": 88.12668345466429,
+      "nis_normalized_mean": 7.682914056534326,
+      "episode_length": 100,
+      "terminal_failure": 0.0,
+      "eval_seed": 1042,
+      "urllc_completed_packets": 596,
+      "method": "hierarchical_single_bwp",
+      "train_seed": 42,
+      "training_steps": 1400000,
+      "training_updates": {
+        "sac_actor": 69500,
+        "sac_critic": 139001,
+        "dqn": 1399501
+      }
+    },
+    {
+      "mean_embb_rate_mbps": 0.9158937025070191,
+      "qos_eMBB_rate": 0.11759999999999991,
+      "qos_URLLC_rate": 0.23919999999999958,
+      "qos_satisfaction_rate": 0.17839999999999986,
+      "sensing_success_prob_mean": 0.2329651897556273,
+      "mean_urllc_latency_ms": 1.001669449081803,
+      "aoi_mean": 22.094500000000007,
+      "pos_error_mean_m": 1.4649367214705789,
+      "vel_error_mean_mps": 2.506063990955974,
+      "u_pos_mean": 5.717298178672791,
+      "u_vel_mean": 10.791205787658692,
+      "energy_cost": 0.000669999999999999,
+      "switch_cost": 0.51,
+      "guardband_cost": 12.0,
+      "conditional_pcrb_pos": 5.714497926478519,
+      "conditional_pcrb_vel": 10.791833910462188,
+      "vel_uncertainty_std_mean_mps": 3.222598814241315,
+      "pos_rmse_m": 1.941245245669329,
+      "vel_rmse_mps": 2.681709649145285,
+      "vel_nees_mean": 2.107069189798935,
+      "nis_normalized_mean": 0.9594221152849879,
+      "episode_length": 100,
+      "terminal_failure": 0.0,
+      "eval_seed": 1043,
+      "urllc_completed_packets": 599,
+      "method": "hierarchical_single_bwp",
+      "train_seed": 42,
+      "training_steps": 1400000,
+      "training_updates": {
+        "sac_actor": 69500,
+        "sac_critic": 139001,
+        "dqn": 1399501
+      }
+    }
+  ],
+  "summary": {
+    "mappo": {
+      "mean_embb_rate_mbps": {
+        "mean": 7.435893256664276,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "qos_eMBB_rate": {
+        "mean": 0.505,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "qos_URLLC_rate": {
+        "mean": 0.3085999999999999,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "qos_satisfaction_rate": {
+        "mean": 0.40679999999999994,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "sensing_success_prob_mean": {
+        "mean": 0.3093287851484634,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "mean_urllc_latency_ms": {
+        "mean": 1.9991011235955056,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "aoi_mean": {
+        "mean": 3.5285,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "pos_error_mean_m": {
+        "mean": 0.5686178714928516,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "vel_error_mean_mps": {
+        "mean": 3.1352348911371344,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "u_pos_mean": {
+        "mean": 1.2313343190401793,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "u_vel_mean": {
+        "mean": 10.16771125793457,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "energy_cost": {
+        "mean": 0.0017718999999999986,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "switch_cost": {
+        "mean": 26.5,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "guardband_cost": {
+        "mean": 12.0,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "conditional_pcrb_pos": {
+        "mean": 1.233017300489852,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "conditional_pcrb_vel": {
+        "mean": 10.17276146994234,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "vel_uncertainty_std_mean_mps": {
+        "mean": 3.112577909313183,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "pos_rmse_m": {
+        "mean": 0.9333008848872444,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "vel_rmse_mps": {
+        "mean": 5.098867816536581,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "vel_nees_mean": {
+        "mean": 64.20409204628838,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "nis_normalized_mean": {
+        "mean": 2.8276433775692036,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "episode_length": {
+        "mean": 100.0,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "terminal_failure": {
+        "mean": 0.0,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      }
+    },
+    "hierarchical": {
+      "mean_embb_rate_mbps": {
+        "mean": 4.084024889469147,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "qos_eMBB_rate": {
+        "mean": 0.6851999999999999,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "qos_URLLC_rate": {
+        "mean": 0.7487999999999999,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "qos_satisfaction_rate": {
+        "mean": 0.7170000000000001,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "sensing_success_prob_mean": {
+        "mean": 0.4552574817790075,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "mean_urllc_latency_ms": {
+        "mean": 1.176692616183062,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "aoi_mean": {
+        "mean": 1.4987499999999998,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "pos_error_mean_m": {
+        "mean": 0.3609337449995602,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "vel_error_mean_mps": {
+        "mean": 2.7618831986097834,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "u_pos_mean": {
+        "mean": 0.5187623586505652,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "u_vel_mean": {
+        "mean": 9.503188631534577,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "energy_cost": {
+        "mean": 0.0017047999999999998,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "switch_cost": {
+        "mean": 1.875,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "guardband_cost": {
+        "mean": 12.0,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "conditional_pcrb_pos": {
+        "mean": 0.5191436245782736,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "conditional_pcrb_vel": {
+        "mean": 9.504938830938997,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "vel_uncertainty_std_mean_mps": {
+        "mean": 2.9849606772691306,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "pos_rmse_m": {
+        "mean": 0.6540522756990006,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "vel_rmse_mps": {
+        "mean": 4.54166597808789,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "vel_nees_mean": {
+        "mean": 35.917129642687804,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "nis_normalized_mean": {
+        "mean": 2.2264710411015765,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "episode_length": {
+        "mean": 100.0,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "terminal_failure": {
+        "mean": 0.0,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      }
+    },
+    "hierarchical_single_bwp": {
+      "mean_embb_rate_mbps": {
+        "mean": 1.203206739127636,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "qos_eMBB_rate": {
+        "mean": 0.13399999999999998,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "qos_URLLC_rate": {
+        "mean": 0.2379999999999996,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "qos_satisfaction_rate": {
+        "mean": 0.18599999999999975,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "sensing_success_prob_mean": {
+        "mean": 0.22781767963323896,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "mean_urllc_latency_ms": {
+        "mean": 1.00418410041841,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "aoi_mean": {
+        "mean": 19.90175,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "pos_error_mean_m": {
+        "mean": 1.4976485038532965,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "vel_error_mean_mps": {
+        "mean": 3.0622775846004484,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "u_pos_mean": {
+        "mean": 5.383493851423264,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "u_vel_mean": {
+        "mean": 10.809356055259705,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "energy_cost": {
+        "mean": 0.000669999999999999,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "switch_cost": {
+        "mean": 0.51,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "guardband_cost": {
+        "mean": 12.0,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "conditional_pcrb_pos": {
+        "mean": 5.3815173211194836,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "conditional_pcrb_vel": {
+        "mean": 10.811243226422393,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "vel_uncertainty_std_mean_mps": {
+        "mean": 3.222116729494349,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "pos_rmse_m": {
+        "mean": 1.9949321618137055,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "vel_rmse_mps": {
+        "mean": 4.906542609037102,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "vel_nees_mean": {
+        "mean": 45.11687632223161,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "nis_normalized_mean": {
+        "mean": 4.321168085909657,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "episode_length": {
+        "mean": 100.0,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      },
+      "terminal_failure": {
+        "mean": 0.0,
+        "ci95": null,
+        "training_seeds": 1,
+        "training_seeds_total": 1
+      }
+    }
+  },
+  "ci_unit": "independent training seed, averaged over evaluation seeds",
+  "metrics_note": "Step means over observed episode duration; interpret with terminal_failure and episode_length",
+  "reference": "Conditional covariance recursion per allocation policy; not a common optimal policy"
+}
