@@ -149,6 +149,7 @@ class Scenario:
 
     # Mobility configuration (shared across UEs and sensing targets)
     MOBILITY_SPEEDS = {
+        "mixed": (5.0, 15.0), # Choose this speed
         "slow": (1.0, 5.0),
         "medium": (10.0, 25.0),
         "fast": (30.0, 60.0),
@@ -160,7 +161,7 @@ class Scenario:
         cfg_ekf: Optional[dict] = None,
         cfg_mappo: Optional[dict] = None,
         seed: int = 42,
-        mobility_scenario: str = "slow"
+        mobility_scenario: str = "mixed"
     ):
 
         self.rng = np.random.default_rng(seed)
@@ -405,7 +406,7 @@ class Scenario:
             [np.zeros((3, 3)), np.eye(3)]
         ])
 
-        q_s = 0.4
+        q_s = 0.1
 
         if cfg_ekf is not None:
 
@@ -418,7 +419,7 @@ class Scenario:
                     "process_noise", {}
                 ).get(
                     "continuous_noise_spectral_density",
-                    0.4
+                    0.1
                 )
             )
 

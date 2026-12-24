@@ -11,7 +11,7 @@ ekf_parameters:
   #   - Scenario dựng Q đầy đủ theo q_s và dt, gồm tương quan vị trí–vận tốc
   # ----------------------------------------------------------------------------
   process_noise:
-    continuous_noise_spectral_density: 0.4   # q_s: mật độ phổ nhiễu gia tốc (m^2/s^3)
+    continuous_noise_spectral_density: 0.1   # q_s: mật độ phổ nhiễu gia tốc (m^2/s^3)
 
   # ----------------------------------------------------------------------------
   # 3. Trạng thái và Ma trận hiệp phương sai ban đầu P_m(0|0) (Initial Covariance)

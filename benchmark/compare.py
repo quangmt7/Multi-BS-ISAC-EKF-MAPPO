@@ -35,9 +35,47 @@ METRICS = (
     "guardband_cost",
     "conditional_pcrb_pos",
     "conditional_pcrb_vel",
+    "pos_rmse_m", "vel_rmse_mps", "vel_nees_mean", "nis_normalized_mean",
+    "vel_cov_trace_mean_m2ps2", "vel_uncertainty_std_mean_mps",
+    "sensing_detected_pairs", "sensing_targets_detected",
     "episode_length",
     "terminal_failure",
 )
+
+# Metrics accumulated as episode totals rather than per-step means.
+EPISODE_TOTALS = {"energy_cost", "switch_cost", "guardband_cost"}
+RMSE_INPUTS = {"pos_rmse_m": "pos_error_sq_sum_m2",
+               "vel_rmse_mps": "vel_error_sq_sum_m2ps2"}
+NIS_INPUTS = ("nis_sum", "nis_dof_sum")
+METHOD_LABELS = ("MAPPO", "Hierarchical\nMulti-BWP", "Hierarchical\nSingle-BWP")
+PLOT_LABELS = {
+    "mean_embb_rate_mbps": ("Average eMBB Throughput", "Throughput (Mbps)"),
+    "mean_urllc_latency_ms": ("Average URLLC Latency", "Latency (ms)"),
+    "sensing_success_prob_mean": ("Average Sensing Success Probability", "Success Probability"),
+    "aoi_mean": ("Average Age of Information", "AoI (slots)"),
+    "pos_error_mean_m": ("Average Position Error", "Mean Euclidean Error (m)"),
+    "vel_error_mean_mps": ("Average Velocity Error", "Mean Euclidean Error (m/s)"),
+    "pos_rmse_m": ("Position Estimation Error", "Position RMSE (m)"),
+    "vel_rmse_mps": ("Velocity Estimation Error", "Velocity RMSE (m/s)"),
+    "u_pos_mean": ("Average Position Uncertainty", "Covariance Trace (m²)"),
+    "u_vel_mean": ("Average Velocity Uncertainty", "Covariance Trace (m²/s²)"),
+    "energy_cost": ("Average Episode Transmission Energy", "Energy (J/frame)"),
+    "switch_cost": ("Average Episode Switching Cost", "Switching Cost (per frame)"),
+    "guardband_cost": ("Average Episode Guardband Cost", "Guardband Cost (per frame)"),
+    "conditional_pcrb_pos": ("Average Conditional Position PCRB", "Position PCRB (m²)"),
+    "conditional_pcrb_vel": ("Average Conditional Velocity PCRB", "Velocity PCRB (m²/s²)"),
+    "vel_nees_mean": ("Average Velocity NEES", "NEES"),
+    "nis_normalized_mean": ("Normalized Innovation Squared", "NIS / DOF"),
+    "vel_cov_trace_mean_m2ps2": ("Average Velocity Covariance Trace", "Covariance Trace (m²/s²)"),
+    "vel_uncertainty_std_mean_mps": ("Average Velocity Uncertainty Scale", "Standard Deviation (m/s)"),
+    "qos_eMBB_rate": ("Average eMBB QoS Satisfaction Rate", "QoS Satisfaction Rate"),
+    "qos_URLLC_rate": ("Average URLLC QoS Satisfaction Rate", "QoS Satisfaction Rate"),
+    "qos_satisfaction_rate": ("Average Overall QoS Satisfaction Rate", "QoS Satisfaction Rate"),
+    "terminal_failure": ("Episode Termination Rate", "Termination Rate"),
+    "episode_length": ("Average Episode Length", "Steps"),
+    "sensing_detected_pairs": ("Average Sensing Detections", "Detected BS–Target Pairs per Step"),
+    "sensing_targets_detected": ("Average Detected Targets", "Detected Targets per Step"),
+}
 
 
 def evaluate(config, method, agent, seeds, steps):
@@ -57,6 +95,10 @@ def evaluate(config, method, agent, seeds, steps):
         local, state = env.reset(seed=seed)
         reference = TrackingReference(env)
         totals = {name: 0.0 for name in METRICS}
+        sq_sums = {name: 0.0 for name in RMSE_INPUTS}
+        tracking_count = 0
+        nis_sum = nis_dof_sum = 0.0
+        nees_weighted_sum = nees_count = 0.0
         terminated = False
         completed_packets, latency_sum = 0, 0.0
         for step in range(steps):
@@ -93,17 +135,31 @@ def evaluate(config, method, agent, seeds, steps):
             )
             completed_packets += info["urllc_completed_packets"]
             latency_sum += info["urllc_completed_latency_sum_ms"]
+            tracking_count += int(info["tracking_error_count"])
+            for name, source in RMSE_INPUTS.items():
+                sq_sums[name] += float(info[source])
+            nis_sum += float(info["nis_sum"])
+            nis_dof_sum += float(info["nis_dof_sum"])
+            if np.isfinite(info["vel_nees_mean"]):
+                valid = int(info["vel_nees_valid_count"])
+                nees_weighted_sum += float(info["vel_nees_mean"]) * valid
+                nees_count += valid
             for name in METRICS[:-2]:
-                if name != "mean_urllc_latency_ms":
+                if name not in ("mean_urllc_latency_ms", "pos_rmse_m", "vel_rmse_mps",
+                                "nis_normalized_mean", "vel_nees_mean"):
                     totals[name] += float(info[name])
             if terminated or truncated:
                 break
         length = step + 1
         row = {
-            name: total / length
+            name: (total if name in EPISODE_TOTALS else total / length)
             for name, total in totals.items()
             if name not in ("episode_length", "terminal_failure")
         }
+        row.update({name: (float(np.sqrt(total / tracking_count)) if tracking_count else None)
+                    for name, total in sq_sums.items()})
+        row["nis_normalized_mean"] = nis_sum / nis_dof_sum if nis_dof_sum else None
+        row["vel_nees_mean"] = nees_weighted_sum / nees_count if nees_count else None
         row.update(
             episode_length=length,
             terminal_failure=float(terminated),
@@ -112,6 +168,10 @@ def evaluate(config, method, agent, seeds, steps):
             if completed_packets
             else None,
             urllc_completed_packets=completed_packets,
+            urllc_completed_latency_sum_ms=latency_sum,
+            tracking_error_count=tracking_count,
+            pos_error_sq_sum_m2=sq_sums["pos_rmse_m"],
+            vel_error_sq_sum_m2ps2=sq_sums["vel_rmse_mps"],
         )
         rows.append(row)
     return rows
@@ -127,30 +187,22 @@ def summarize(records):
         for metric in METRICS:
             seed_means = []
             for seed in seeds:
-                observations = [
-                    row[metric]
-                    for row in selected
-                    if row["train_seed"] == seed and row[metric] is not None
-                ]
-                if observations:
-                    if metric == "mean_urllc_latency_ms":
-                        finished = [
-                            row
-                            for row in selected
-                            if row["train_seed"] == seed and row[metric] is not None
-                        ]
-                        packets = sum(
-                            row["urllc_completed_packets"] for row in finished
-                        )
-                        seed_means.append(
-                            sum(
-                                row[metric] * row["urllc_completed_packets"]
-                                for row in finished
-                            )
-                            / packets
-                        )
-                    else:
-                        seed_means.append(np.mean(observations))
+                rows = [row for row in selected if row["train_seed"] == seed]
+                if metric == "mean_urllc_latency_ms":
+                    packets = sum(row["urllc_completed_packets"] for row in rows)
+                    if packets:
+                        seed_means.append(sum(row["urllc_completed_latency_sum_ms"]
+                                              for row in rows) / packets)
+                elif metric in RMSE_INPUTS:
+                    count = sum(row["tracking_error_count"] for row in rows)
+                    if count:
+                        sq = sum(row[RMSE_INPUTS[metric]] for row in rows)
+                        seed_means.append(float(np.sqrt(sq / count)))
+                else:
+                    observations = [row[metric] for row in rows
+                                    if row[metric] is not None and np.isfinite(row[metric])]
+                    if observations:
+                        seed_means.append(float(np.mean(observations)))
             values = np.asarray(seed_means, dtype=float)
             mean = float(values.mean()) if len(values) else None
             interval = None
@@ -274,7 +326,7 @@ def run_comparison(config, *, episodes, steps, seeds, eval_seeds, output_dir):
         records=records,
         summary=summary,
         ci_unit="independent training seed, averaged over evaluation seeds",
-        metrics_note="Step means over observed episode duration; interpret with terminal_failure and episode_length",
+        metrics_note="Step means except episode-total energy/switch/guardband, pooled RMSE and NIS; interpret with terminal_failure and episode_length",
         reference="Conditional covariance recursion per allocation policy; not a common optimal policy",
     )
     (output / "comparison.json").write_text(
@@ -286,29 +338,54 @@ def run_comparison(config, *, episodes, steps, seeds, eval_seeds, output_dir):
 
 
 def render_summary(summary, output):
+    """One figure per metric; confidence intervals only across independent training seeds."""
     import matplotlib.pyplot as plt
-
-    for metric in (
-        "qos_eMBB_rate",
-        "qos_URLLC_rate",
-        "pos_error_mean_m",
-        "aoi_mean",
-        "energy_cost",
-        "terminal_failure",
-    ):
+    output = Path(output)
+    plt.rcParams.update({"font.family": "DejaVu Sans", "axes.titlesize": 17,
+                         "axes.labelsize": 13, "xtick.labelsize": 11, "ytick.labelsize": 11})
+    for metric in METRICS:
         values = [summary[name][metric]["mean"] for name in METHODS]
-        errors = [
-            0.0
-            if summary[name][metric]["ci95"] is None
-            else (summary[name][metric]["ci95"][1] - summary[name][metric]["ci95"][0])
-            / 2
-            for name in METHODS
-        ]
-        fig, ax = plt.subplots(figsize=(9, 5))
-        ax.bar(METHODS, values, yerr=errors, capsize=4)
-        ax.set(ylabel=metric, title=f"Held-out evaluation: {metric}")
+        if any(value is None for value in values):
+            continue
+        intervals = [summary[name][metric]["ci95"] for name in METHODS]
+        errors = [0.0 if ci is None else (ci[1] - ci[0]) / 2 for ci in intervals]
+        fig, ax = plt.subplots(figsize=(8, 5.33), dpi=160)
+        ax.bar(range(3), values, color="#1f77b4", width=.7,
+               yerr=errors if all(ci is not None for ci in intervals) else None,
+               capsize=4, zorder=3)
+        ax.set_xticks(range(3), METHOD_LABELS)
+        title, ylabel = PLOT_LABELS.get(metric, (metric.replace("_", " ").title(), metric))
+        ax.set_title(title, pad=14)
+        ax.set_ylabel(ylabel)
+        ax.grid(axis="y", linestyle=":", alpha=.4, zorder=0)
+        ax.spines[["top", "right"]].set_visible(False)
         fig.tight_layout()
-        fig.savefig(Path(output) / f"compare_{metric}.png", dpi=160)
+        fig.savefig(output / f"compare_{metric}.png", dpi=160)
+        plt.close(fig)
+
+    # Grouped communication QoS comparison.
+    qos = ("qos_eMBB_rate", "qos_URLLC_rate", "qos_satisfaction_rate")
+    if all(all(summary[method][key]["mean"] is not None for key in qos) for method in METHODS):
+        fig, ax = plt.subplots(figsize=(8, 5.33), dpi=160)
+        x = np.arange(len(METHODS))
+        for j, (key, label, color) in enumerate(zip(qos, ("eMBB QoS", "URLLC QoS", "Overall QoS"),
+                                                    ("#1f77b4", "#ff7f0e", "#2ca02c"))):
+            means = [summary[m][key]["mean"] for m in METHODS]
+            ci = [summary[m][key]["ci95"] for m in METHODS]
+            errors = [0 if c is None else (c[1] - c[0])/2 for c in ci]
+            ax.bar(x + (j - 1) * .23, means, .23, label=label, color=color,
+                   yerr=errors if all(c is not None for c in ci) else None,
+                   capsize=3, zorder=3)
+        ax.set_xticks(x, METHOD_LABELS)
+        ax.set_title("Average Communication QoS Satisfaction")
+        ax.set_ylabel("QoS Satisfaction Rate")
+        ax.set_ylim(bottom=0)
+        ax.legend(frameon=False, ncol=3, loc="lower center",
+                  bbox_to_anchor=(.5, 1.01), fontsize=10)
+        ax.grid(axis="y", linestyle=":", alpha=.4, zorder=0)
+        ax.spines[["top", "right"]].set_visible(False)
+        fig.tight_layout()
+        fig.savefig(output / "compare_qos_grouped.png", dpi=160)
         plt.close(fig)
 
 
