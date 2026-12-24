@@ -92,7 +92,7 @@ mappo_parameters:
   # ----------------------------------------------------------------------------
   training:
     total_episodes: 5000             # Tổng số episode huấn luyện MAPPO
-    episode_length: 500              # T = 100 khe thời gian liên tiếp mỗi episode
+    episode_length: 1500              # T = 100 khe thời gian liên tiếp mỗi episode
     rollout_threads: 1                 # Số môi trường song song (nếu dùng vector env)
     save_interval: 1000                   # 4 episode × 100 bước = 40 frame giữa các checkpoint
     update_interval: 1                # Cứ mỗi bao nhiêu episode thì cập nhật
